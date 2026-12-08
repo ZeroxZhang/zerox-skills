@@ -9,7 +9,7 @@
 
 ## 中文
 
-个人精品技能集合，也是商业专业报告套件的维护仓库。目前有 **11 个可独立调用的 Skill**：原报告套件的 3 个能力技能、2026-10-14 迁入的 7 个独立技能，以及公司尽调技能。所有技能统一使用 `zerox-*` 名称，在本仓库继续维护。
+个人精品技能集合，也是商业专业报告套件的维护仓库。目前有 **12 个可独立调用的 Skill**：原报告套件的 3 个能力技能、2026-10-14 迁入的 7 个独立技能，以及公司尽调和规划顾问两个技能。所有技能统一使用 `zerox-*` 名称，在本仓库继续维护。
 
 原报告套件围绕 **调研取证 → 建模分析 → 论证成线 → 表达成文 → 视觉呈现 → 交付质检** 逐步建设。迁入技能保留各自的工作流，不自动参与报告编排。统一路由 `/zerox` 和其余场景流水线尚在规划，当前请直接调用下表中的技能。
 
@@ -28,6 +28,7 @@
 | [`zerox-architecture-diagram`](zerox-architecture-diagram/) | 生成架构图，处理布局与连线路由，交付 HTML/SVG 并验证结构和布局 | 独立技能 |
 | [`zerox-consulting-deck-skill-concise`](zerox-consulting-deck-skill-concise/) | 以精简工作流将原始材料转成咨询报告，交付自包含 HTML 与同版 PDF | 独立技能 |
 | [`zerox-consulting-report-forge`](zerox-consulting-report-forge/) | 从业务问题出发完成调研、分析、建模和决策报告，交付 HTML/PDF | 独立技能 |
+| [`zerox-plan-advisor`](zerox-plan-advisor/) | 把项目摘要和任务上下文包经 API 交给按次计费的强模型，取回规划与执行提示词，由便宜的 agent 执行；含轮次上限、发送前演练与升级规则 | 独立技能 |
 
 旧名称、来源仓库与迁移基准见 [迁移记录](MIGRATIONS.md)。图表技能另有 [中文说明](zerox-thinkcell-charts/README.md) 与 [English guide](zerox-thinkcell-charts/README_EN.md)。
 
@@ -61,6 +62,7 @@ cd zerox-skills
 用 zerox-storyline 把这堆材料整理成给董事会的上海市场进入方案，做成 15 页汇报内容。
 用 zerox-paper-to-course 把这篇论文做成交互式教程。
 用 zerox-onepager 把这份产品说明做成单页海报。
+用 zerox-plan-advisor 先问顾问拿规划，我确认后再执行：把导出模块拆成可单独测试的三层。
 ```
 
 ### 研究包
@@ -134,7 +136,7 @@ python3 zerox-storyline/scripts/check_content.py <内容包> --titles
 
 ## English
 
-A curated collection of personal skills and the maintenance repository for a professional business-reporting suite. It currently contains **11 independently callable skills**: 3 capabilities from the original reporting suite, 7 independent skills migrated on 2026-10-14, and a company due-diligence skill. All use `zerox-*` names and are maintained here.
+A curated collection of personal skills and the maintenance repository for a professional business-reporting suite. It currently contains **12 independently callable skills**: 3 capabilities from the original reporting suite, 7 independent skills migrated on 2026-10-14, plus a company due-diligence skill and a plan-advisor skill. All use `zerox-*` names and are maintained here.
 
 The reporting suite is being developed around **research and evidence → analysis and modeling → argument structure → writing → visual presentation → delivery QA**. Migrated skills retain their own workflows and do not automatically join report orchestration. The `/zerox` router and remaining scenario pipelines are still planned; call the skills listed below directly.
 
@@ -153,6 +155,7 @@ The reporting suite is being developed around **research and evidence → analys
 | [`zerox-architecture-diagram`](zerox-architecture-diagram/) | Produces architecture diagrams with layout and connector routing, HTML/SVG delivery, and structural/layout validation | Independent skill |
 | [`zerox-consulting-deck-skill-concise`](zerox-consulting-deck-skill-concise/) | Uses a concise workflow to turn source materials into consulting reports delivered as self-contained HTML and matching PDF | Independent skill |
 | [`zerox-consulting-report-forge`](zerox-consulting-report-forge/) | Starts with a business question and covers research, analysis, modeling and decision reports delivered as HTML/PDF | Independent skill |
+| [`zerox-plan-advisor`](zerox-plan-advisor/) | Sends a project brief and task context pack to a pay-per-call frontier model over its API, and brings back a plan and executor prompt for a cheaper agent to carry out; includes round caps, dry runs and escalation rules | Independent skill |
 
 See [migration records](MIGRATIONS.md) for former names, source repositories and source revisions. The chart skill also has a [Chinese guide](zerox-thinkcell-charts/README.md) and an [English guide](zerox-thinkcell-charts/README_EN.md).
 
@@ -186,6 +189,7 @@ Use zerox-due-diligence to assess this company for supplier qualification. Read 
 Use zerox-storyline to turn these materials into a 15-slide Shanghai market-entry proposal for the board.
 Use zerox-paper-to-course to make an interactive tutorial from this paper.
 Use zerox-onepager to turn this product description into a one-page poster.
+Use zerox-plan-advisor to get a plan from the advisor first, then execute after I confirm: split the export module into three separately testable layers.
 ```
 
 ### Research packages
