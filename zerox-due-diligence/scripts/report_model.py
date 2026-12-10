@@ -4,7 +4,7 @@ import re
 from datetime import date
 from urllib.parse import urlsplit
 
-from common import fail, finite
+from common import brand_resolution, fail, finite, iso_date
 from triangulate import significant
 
 CURRENT_VERSION = "1.3"
@@ -38,12 +38,49 @@ READER_TOPICS.update(EXTRA_TOPICS)
 BASIS = {"evidence": "资料支持", "company_claim": "公司口径", "inference": "分析示意", "unknown": "待核实"}
 
 
+def annual_period(label, source_periods=()):
+    """自然年用年份。跨年财年用具体日期，FY 年份简称按有依据的结算日解释。"""
+    label = label.strip()
+    year = re.fullmatch(r"([0-9]{4})\s*(?:自然年|年度|年)?", label)
+    if year:
+        year = int(year[1])
+        if year:
+            return date(year, 1, 1), date(year, 12, 31)
+    span = re.fullmatch(r"(\d{4}-\d{2}-\d{2})\s*/\s*(\d{4}-\d{2}-\d{2})", label)
+    if span:
+        start, end = iso_date(span[1]), iso_date(span[2])
+        if (end - start).days + 1 in (364, 365, 366, 371):
+            return start, end
+    fiscal = re.fullmatch(r"(?:FY\s*([0-9]{4})|([0-9]{4})\s*财年)", label, re.I)
+    if fiscal:
+        year = int(fiscal[1] or fiscal[2])
+        candidates = {(start, end) for start, end in source_periods
+                      if end.year == year and (end - start).days + 1 in (364, 365, 366, 371)}
+        if len(candidates) == 1:
+            return candidates.pop()
+    fail(f"需写明完整会计年度：{label}；自然年写 YYYY，跨年或 52/53 周财年写 YYYY-MM-DD/YYYY-MM-DD")
+
+
+def amount_matches(evidence, block, value):
+    """等额披露只做同币种的单位换算，外汇换算须另交代依据。"""
+    if (not evidence["numeric"] or evidence["value"] is None or evidence["attribute"] != "actual"
+            or evidence["currency"] != block["currency"] or not evidence["unit"]):
+        return False
+    source_unit, report_unit = evidence["unit"].strip(), block["unit"].strip()
+    scales = {"元": 1, "千元": 1000, "万元": 10000, "百万元": 1000000, "亿元": 100000000}
+    if source_unit != report_unit and (source_unit not in scales or report_unit not in scales):
+        return False
+    return (Decimal(str(evidence["value"])) * scales.get(source_unit, 1)
+            == Decimal(str(value)) * scales.get(report_unit, 1))
+
+
 def validate_content(content, cfg, data, estimates=None):
     """estimates 为工作区估算结果 {estimate_id: 结果}；提供时核对收入披露块与估算底稿一致。"""
     evidence = {r["evidence_id"]: r for r in data["evidence-ledger"]}
     entities = {r["entity_id"] for r in data["entity-map"]} | {"industry"}
     entity_types = {r["entity_id"]: r["entity_type"] for r in data["entity-map"]}
     gaps = {r["gap_id"]: r for r in data["gap-register"]}
+    sources = {r["source_id"]: r for r in data["source-register"]}
     people = {r["entity_id"] for r in data["entity-map"] if r["entity_type"] == "person"}
     brand_target = any(r["entity_id"] == cfg["target_id"] and r["entity_type"] == "brand" for r in data["entity-map"])
     used = set()
@@ -109,7 +146,7 @@ def validate_content(content, cfg, data, estimates=None):
     def same(a, b):
         return abs(a - b) <= 1e-9 * max(1.0, abs(a), abs(b))
 
-    def check_estimate_row(row, block, period):
+    def check_estimate_row(row, block, period, span):
         low, high = finite(row["low"], "估算区间下限"), finite(row["high"], "估算区间上限")
         if not 0 <= low <= high:
             fail(f"{period} 年度收入估算区间需满足 0 ≤ 下限 ≤ 上限")
@@ -132,6 +169,14 @@ def validate_content(content, cfg, data, estimates=None):
         for key, name in (("entity_id", "主体"), ("scope", "范围"), ("unit", "单位")):
             if result[key] != block[key]:
                 fail(f"{period} 年度收入估算与 {estimate_id} 的{name}不一致；先统一估算输出口径")
+        if result.get("metric_type") != "annual_revenue" or result.get("currency") != block["currency"]:
+            fail(f"{estimate_id} 需在估算输入中确认 metric_type=annual_revenue 并填写与披露块一致的 currency")
+        claim = next((c for c in data["claim-register"] if c["claim_id"] == result["claim_id"]), None)
+        if not claim or claim["verification"] in ("refuted", "unsupported"):
+            fail(f"{estimate_id} 进入年度收入正文须关联有依据且未被推翻的推断声明 claim_id")
+        grades = {"unknown": 0, "low": 1, "medium": 2, "high": 3}
+        if grades[claim["confidence"]] > grades[result["confidence"]]:
+            fail(f"{estimate_id} 对应的营收声明 {claim['claim_id']} 置信度高于估算底稿；核实并同步台账")
         bounds = result["overlap"] if result["status"] == "triangulated" else result["backed_envelope"]
         expected = [significant(bounds["low"]), significant(bounds["high"])]
         if not (same(low, expected[0]) and same(high, expected[1])):
@@ -143,12 +188,11 @@ def validate_content(content, cfg, data, estimates=None):
                 fail(f"{estimate_id} 的方法存在分歧，没有中枢；不能为 {period} 年度收入填写 central")
         elif central is None or not same(central, result["central"]):
             fail(f"{period} 年度收入估算中枢须与 {estimate_id} 的结果一致：{result['central']}")
-        if not set(row["evidence_ids"]) <= {eid for method in result["methods"] for eid in method["evidence_ids"]}:
-            fail(f"{period} 年度收入估算引用了 {estimate_id} 未使用的证据")
-        estimate_year = re.search(r"(?:19|20)\d{2}", result["period"])
-        if not estimate_year:
-            warnings.append(f"{period} 年度收入估算 {estimate_id} 的期间未写明年份，须人工核对二者是否为同一会计年度。")
-        elif estimate_year.group() != re.search(r"(?:19|20)\d{2}", period).group():
+        eligible = {eid for method in result["methods"] if method["evidence_backed"] and not method["check_only"]
+                    for eid in method["evidence_ids"]}
+        if not set(row["evidence_ids"]) <= eligible:
+            fail(f"{period} 年度收入估算引用了 {estimate_id} 未使用的证据或只作参照的方法")
+        if annual_period(result["period"], [span]) != span:
             fail(f"{period} 年度收入估算与 {estimate_id} 的期间（{result['period']}）不是同一会计年度")
 
     def check_revenue(block, sid):
@@ -162,12 +206,20 @@ def validate_content(content, cfg, data, estimates=None):
         entity = block["entity_id"]
         if entity not in entities:
             fail(f"年度收入披露主体不存在：{entity}")
-        if entity == "industry" or entity in people or entity_types.get(entity) == "brand":
-            fail("年度收入属于经营主体或集团；品牌和自然人不是收入主体，先查明经营主体再披露")
         rows = block["rows"]
         if not isinstance(rows, list):
             fail("年度收入披露 rows 必须为数组")
-        this_year, periods, years = int(cfg["as_of_date"][:4]), set(), []
+        target = cfg["target_id"]
+        operators = brand_resolution(cfg, data)["operating"] if brand_target else []
+        unresolved_brand = brand_target and not operators and not rows and entity == target
+        if entity == "industry" or entity in people or (entity_types.get(entity) == "brand" and not unresolved_brand):
+            fail("年度收入属于经营主体或集团；品牌和自然人不是收入主体，先查明经营主体再披露")
+        if brand_target and not unresolved_brand and entity not in operators:
+            fail("品牌年度收入披露须对应已核实的经营主体；其他主体的收入可在正文另作背景")
+        if entity_types.get(target) in ("legal_entity", "group") and entity != target:
+            fail("年度收入须对应本次研究的目标主体；关联方和竞品收入应另列")
+        as_of = iso_date(cfg["as_of_date"])
+        periods, years = set(), []
         for row in rows:
             kind = row.get("kind") if isinstance(row, dict) else None
             if kind not in REVENUE_KINDS:
@@ -176,19 +228,25 @@ def validate_content(content, cfg, data, estimates=None):
                 ["central"] if kind == "estimate" else [], "年度收入披露行")
             period = row["period"]
             text(period, "年度收入披露期间")
-            found = re.search(r"(?:19|20)\d{2}", period)
-            if not found:
-                fail(f"年度收入披露行需写明会计年度：{period}")
-            if int(found.group()) >= this_year:
-                fail(f"年度收入只能披露已结束的会计年度：{period} 尚未结束")
-            if period in periods:
-                fail(f"年度收入披露行期间重复：{period}")
-            periods.add(period)
-            years.append((int(found.group()), period))
-            text(row["note"], f"{period} 年度收入说明")
             refs(row["evidence_ids"], f"{period} 年度收入")
+            citations = [evidence[eid] for eid in row["evidence_ids"]]
+            source_periods = [(iso_date(e["period_start"]), iso_date(e["period_end"])) for e in citations
+                              if e.get("period_start") and e.get("period_end")]
+            estimate_id = row.get("estimate_id")
+            estimate = (estimates or {}).get(estimate_id) if isinstance(estimate_id, str) else None
             if kind == "estimate":
-                check_estimate_row(row, block, period)
+                # 经营输入可来自其他年度。财年简称须由本行或估算文件的具体日期界定。
+                source_periods = [annual_period(estimate["period"])] if estimate and "/" in estimate["period"] else []
+            span = annual_period(period, source_periods)
+            if span[1] > as_of:
+                fail(f"年度收入只能披露已结束的会计年度：{period} 尚未结束")
+            if span in periods:
+                fail(f"年度收入披露行期间重复：{period}")
+            periods.add(span)
+            years.append((span[1], period))
+            text(row["note"], f"{period} 年度收入说明")
+            if kind == "estimate":
+                check_estimate_row(row, block, period, span)
             else:
                 numeric(row, f"{period} 年度收入")
                 if row["value"] < 0:
@@ -197,16 +255,24 @@ def validate_content(content, cfg, data, estimates=None):
                 for eid in row["evidence_ids"]:
                     if evidence[eid].get("entity_id") != entity or evidence[eid].get("scope") != block["scope"]:
                         fail(f"{period} 年度收入的证据 {eid} 属于其他主体或范围；跨主体数据须先换算并登记为推断")
-        recent = max((item for item in years if item[0] >= this_year - RECENT_YEARS), default=None)
+                if not any(amount_matches(e, block, row["value"]) and sources[e["source_id"]]["time_scope"] == "as_of"
+                           and (e["period_start"], e["period_end"]) == (span[0].isoformat(), span[1].isoformat())
+                           for e in citations):
+                    fail(f"{period} 年度收入缺少与金额、币种、单位和完整期间一致的数值证据；核对营业收入原文并登记对应台账行")
+        cutoff = (as_of.year - RECENT_YEARS, as_of.month, as_of.day)
+        recent = max((item for item in years if (item[0].year, item[0].month, item[0].day) > cutoff), default=None)
         if block["gap_id"] is not None and block["gap_id"] not in gaps:
             fail(f"年度收入披露关联的缺口不存在：{block['gap_id']}")
         if block["gap_id"] is not None and gaps[block["gap_id"]]["status"] != "open":
             fail(f"年度收入披露关联的缺口 {block['gap_id']} 已关闭；已有数据时删除 gap_id，仍缺失时改用开放缺口")
+        if block["gap_id"] and gaps[block["gap_id"]]["entity_id"] not in (entity, target):
+            fail("年度收入缺口属于其他主体，须关联本次研究对象的开放缺口")
         if recent is None and block["gap_id"] is None:
             fail(f"最近 {RECENT_YEARS} 个完整会计年度没有可披露的年度收入：关联开放缺口 gap_id，并在 note 说明原因、影响与补证路径")
         revenue.update(status="disclosed" if recent else "unavailable", section_id=sid, entity_id=entity,
                        scope=block["scope"], rows=len(rows), gap_id=block["gap_id"],
-                       latest_period=recent[1] if recent else None)
+                       latest_period=recent[1] if recent else None,
+                       periods_newest_first=[label for _, label in sorted(years, reverse=True)])
 
     def basis_refs(item, label):
         if not isinstance(item["basis"], str) or item["basis"] not in BASIS:
@@ -658,6 +724,8 @@ def validate_content(content, cfg, data, estimates=None):
         if revenue["status"] == "unavailable":
             if financial["status"] == "supported":
                 fail("年度收入未能披露时，financial_performance 不能标为 supported")
+            if cfg["report_status"] == "complete" or cfg["declared_complete"]:
+                fail("年度收入未能披露时报告应保持 limited；完成态报告必须披露年度收入")
             warnings.append("年度收入未能披露：正文已说明原因与影响并关联开放缺口；报告不得标记完成。")
     else:
         revenue["status"] = "legacy_unchecked"

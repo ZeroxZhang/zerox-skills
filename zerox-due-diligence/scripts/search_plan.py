@@ -2,8 +2,9 @@
 import argparse
 from datetime import timedelta
 
-from common import CONTRACT, cli, emit, iso_date, listed_entities, project_events, read_project, requirements
+from common import CONTRACT, brand_resolution, cli, emit, iso_date, load_json, listed_entities, project_events, read_project, requirements
 from source_registry import build_source_plan
+from counterparty_leads import follow_leads
 
 
 MODULE_TERMS = {
@@ -249,29 +250,46 @@ def verification_tasks(cfg, data):
 
 def revenue_tasks(cfg, data):
     """年度收入是必披露项：先穷尽披露，再收集估算驱动数据；全部是未执行计划。"""
-    entity = next((row for row in data["entity-map"] if row["entity_id"] == cfg["target_id"]), None)
-    if entity is None or entity["entity_type"] == "person":
-        return []
     target_id = cfg["target_id"]
-    is_brand = entity["entity_type"] == "brand"
-    common = {"entity_id": target_id, "module": "12", "status": "not_executed", "to": cfg["as_of_date"]}
-    return [{
-        **common, "task_id": f"revenue:{target_id}:disclosure", "task_type": "revenue_disclosure",
-        "depends_on": [f"brand:{target_id}:resolution"] if is_brand else [],
-        "query": f'"{cfg["target"]}" 营业收入 营收 募集说明书 评级报告 招股说明书 新三板 挂牌 年报 参股 收购标的 民营企业500强 纳税大户 annual revenue filing',
-        "source": "发债募集说明书与评级报告、已撤回或被否的招股材料、新三板挂牌年报、上市公司关联公告、榜单与政府公示、竞品招股书行业报告、海外登记机构年报",
-        "goal": "年度收入是必披露项：先穷尽直接与准直接披露，再考虑估算。逐类记录已检索、已取得或未找到；"
-                "取得的收入写明主体、期间、合并范围与原文位置。纳税额、GMV、融资额和估值都不是营业收入。"
-                + (" 品牌目标先完成主体追溯，再以经营主体名称检索。" if is_brand else "")
-                + " 方法见 references/revenue-estimation.md。",
-    }, {
-        **common, "task_id": f"revenue:{target_id}:drivers", "task_type": "revenue_drivers",
-        "depends_on": [f"revenue:{target_id}:disclosure"],
-        "query": f'"{cfg["target"]}" 参保人数 社保人数 员工人数 环评 产能 排污许可证 门店数 客户数量 月销 中标 广告投放 employees capacity stores',
-        "source": "工商年报社保人数、环评与排污许可公示、官网门店列表与地图POI、电商及应用数据、招投标记录、上下游上市公司披露",
-        "goal": "披露不足时按收入驱动树收集估算输入：先定口径，再按行业选择三种以上相互独立的方法，每种至少一个有证据的输入；"
-                "登记主体、期间、单位与局限，写入 estimates/ 并用 triangulate.py 计算。只有假设的方法不能计入交叉验证。",
-    }]
+    entities = {row["entity_id"]: row for row in data["entity-map"]}
+    target = entities.get(target_id)
+    if target is None or target["entity_type"] == "person":
+        return []
+    is_brand = target["entity_type"] == "brand"
+    entity_ids = brand_resolution(cfg, data)["operating"] if is_brand else [target_id]
+    dependency = [f"brand:{target_id}:resolution"] if is_brand else []
+    common = {"module": "12", "status": "not_executed", "to": cfg["as_of_date"]}
+    if not entity_ids:
+        return [{
+            **common, "entity_id": target_id, "task_id": f"revenue:{target_id}:disclosure",
+            "task_type": "revenue_disclosure", "depends_on": dependency, "query": None,
+            "source": "经营主体核实后选择对应披露渠道",
+            "goal": "先在主体和关系台账核实经营主体，再重新生成检索计划。保持年度收入待查，记录身份缺口。",
+        }]
+    tasks = []
+    for entity_id in entity_ids:
+        name = entities[entity_id]["legal_name"]
+        # 一个经营主体时沿用既有任务 ID；多个主体各自跟踪披露与驱动数据。
+        prefix = f"revenue:{target_id}" if len(entity_ids) == 1 else f"revenue:{target_id}:{entity_id}"
+        disclosure_id = f"{prefix}:disclosure"
+        tasks.extend([{
+            **common, "entity_id": entity_id, "task_id": disclosure_id, "task_type": "revenue_disclosure",
+            "depends_on": dependency,
+            "query": f'"{name}" 营业收入 营收 募集说明书 评级报告 招股说明书 新三板 挂牌 年报 参股 收购标的 民营企业500强 纳税大户 annual revenue filing',
+            "source": "发债募集说明书与评级报告、已撤回或被否的招股材料、新三板挂牌年报、上市公司关联公告、榜单与政府公示、竞品招股书行业报告、海外登记机构年报",
+            "goal": "年度收入是必披露项：先穷尽直接与准直接披露，再考虑估算。逐类记录已检索、已取得或未找到；"
+                    "取得的收入写明主体、期间、合并范围与原文位置。纳税额、GMV、融资额和估值都不是营业收入。"
+                    + (" 多个经营主体分别确认口径，合并前须核实业务边界和内部交易。" if len(entity_ids) > 1 else "")
+                    + " 方法见 references/revenue-estimation.md。",
+        }, {
+            **common, "entity_id": entity_id, "task_id": f"{prefix}:drivers", "task_type": "revenue_drivers",
+            "depends_on": [disclosure_id],
+            "query": f'"{name}" 参保人数 社保人数 员工人数 环评 产能 排污许可证 门店数 客户数量 月销 中标 广告投放 employees capacity stores',
+            "source": "工商年报社保人数、环评与排污许可公示、官网门店列表与地图POI、电商及应用数据、招投标记录、上下游上市公司披露",
+            "goal": "披露不足时按收入驱动树收集估算输入：先定口径，再按行业选择方法，至少两种独立方法，以三种以上为目标；每种至少一个有证据的输入；"
+                    "登记主体、期间、单位与局限，写入 estimates/ 并用 triangulate.py 计算。只有假设的方法不能计入交叉验证。",
+        }])
+    return tasks
 
 
 def plan(cfg, data):
@@ -328,7 +346,7 @@ def plan(cfg, data):
     return {"type": "plan_only", "target": cfg["target"], "as_of_date": cfg["as_of_date"],
             "listed_entities": listed, "network": cfg["constraints"]["network"], "tasks": tasks,
             "source_selection": source_plan["summary"],
-            "estimation_note": "年度收入是必披露项：先穷尽直接与准直接披露；仍不足时按 references/revenue-estimation.md 定口径、建收入驱动树，用三种以上相互独立的方法估算，独立性与区间由 triangulate.py 核对，结果标为【推断】并以区间、中枢和置信度披露。其他未披露的规模或份额同样按 references/estimation-triangulation.md 处理。",
+            "estimation_note": "年度收入是必披露项：先穷尽直接与准直接披露；仍不足时按 references/revenue-estimation.md 定口径、建收入驱动树，至少用两种独立方法估算，以三种以上为目标。用 triangulate.py 核对独立性和区间；估算标为【推断】，写明区间与置信度，区间存在实质分歧时不给中枢。其他未披露的规模或份额同样按 references/estimation-triangulation.md 处理。",
             "stop_rule": "按约定核心问题审核证据、重大冲突和剩余缺口；研报检索须真实执行，资料取得不足保持原状态。关键问题仍不可判则受限，不能靠缩小范围宣称完成。来源能力任务另有预算和触发条件，未选项不能写成已检索或无风险。",
             "warning": "此输出不是检索记录，未访问任何外部来源。source_capability 任务同样尚未执行；能力登记里的核验日期不是本次访问。"}
 
@@ -337,8 +355,11 @@ def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--project", required=True)
     p.add_argument("--output", help="可选 JSON 路径，默认标准输出，不覆盖")
+    p.add_argument("--follow-leads", metavar="JSON", help="只为已登记线索生成本轮反查任务，输入示例见 scripts/README.md")
     args = p.parse_args()
-    emit(plan(*read_project(args.project)), args.output)
+    cfg, data = read_project(args.project)
+    result = follow_leads(cfg, data, load_json(args.follow_leads)) if args.follow_leads else plan(cfg, data)
+    emit(result, args.output)
 
 
 if __name__ == "__main__":

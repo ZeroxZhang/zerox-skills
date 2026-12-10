@@ -72,7 +72,7 @@ def estimate_audit(result):
             "independent_of": method["independent_of"], "limitations": method["limitations"]})
     parts = [f"#### {cell(result['estimate_id'])} · {cell(result['metric'])}",
              table([result], [("entity_id", "主体"), ("scope", "范围"), ("period", "期间"),
-                              ("unit", "结果单位"), ("claim_id", "关联声明"), ("purpose", "问题与用途"), ("status_name", "状态")]),
+                              ("unit", "结果单位"), ("currency", "币种"), ("claim_id", "关联声明"), ("purpose", "问题与用途"), ("status_name", "状态")]),
              table([{"overlap": span(result["overlap"]),
                      "central": display(result["central"]) + " " + result["unit"] if result["central"] is not None else "无",
                      "confidence": result["confidence_name"], "basis": result["confidence_basis"],

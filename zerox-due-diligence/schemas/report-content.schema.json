@@ -337,7 +337,7 @@
           }
         }
       ],
-      "description": "一个已结束会计年度的营业收入。actual/company_claim 填 value；estimate 填 low/high、confidence、estimate_id，可选 central。period 写明会计年度（含四位年份），各年度唯一；估算区间、中枢与置信度由运行时对照估算底稿。"
+      "description": "一个已结束会计年度的营业收入。actual/company_claim 填 value；estimate 填 low/high、confidence、estimate_id，可选 central。period 给出完整自然年（YYYY）或实际财年的 ISO 起止日期（YYYY-MM-DD/YYYY-MM-DD），各年度唯一；估算区间、中枢与置信度由运行时对照估算底稿。"
     },
     "revenueBlock": {
       "type": "object",
@@ -398,7 +398,7 @@
         "note"
       ],
       "additionalProperties": false,
-      "description": "年度收入披露：每个 1.3 报告必须且只能有一个，并与 financial_performance 解释同章。entity_id 为拥有该收入的经营主体或集团（不能是品牌、自然人或 industry）。最近三个完整会计年度内没有数据行时，gap_id 必须指向 gap-register 中的开放缺口，note 说明原因、影响与补证路径，报告保持 limited。basis_note 写明会计口径（合并/单体/分部、自然年或财年、含税与否、总额或净额）。"
+      "description": "年度收入披露：每个 1.3 报告必须且只能有一个，并与 financial_performance 解释同章。entity_id 为拥有该收入的经营主体或集团；仅当研究目标为尚未查明经营主体的品牌且 rows 为空时，允许用目标品牌 ID 登记缺口。最近三个完整会计年度内没有数据行时，gap_id 必须指向 gap-register 中的开放缺口，note 说明原因、影响与补证路径，报告保持 limited。basis_note 写明会计口径（合并/单体/分部、自然年或财年、含税与否、总额或净额）。"
     },
     "chartPoint": {
       "type": "object",

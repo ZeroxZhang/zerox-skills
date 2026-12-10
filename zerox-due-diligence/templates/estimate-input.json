@@ -1,8 +1,10 @@
 {
   "estimate_id": "EST-01",
   "metric": "{{待填写：要估算的指标，如年营收}}",
+  "metric_type": "annual_revenue",
+  "currency": "{{待填写：输出币种代码，如 CNY；其他非营收指标删除 metric_type 及不适用的 currency}}",
   "entity_id": "ENT-0001",
-  "scope": "brand",
+  "scope": "standalone",
   "period": "{{待填写：估算期间，如2025年}}",
   "unit": "{{待填写：结果单位，如亿元}}",
   "purpose": "{{待填写：这个估算回答哪个关键问题，结果会怎样改变判断}}",

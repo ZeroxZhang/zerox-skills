@@ -84,6 +84,34 @@ class TriangulationTests(unittest.TestCase):
         self.assertEqual(result["status"], "insufficient")
         self.assertIsNone(result["presentation"])
 
+    def test_shared_ultimate_source_is_not_independent(self):
+        spec, data = fixture()
+        sources = data["source-register"]
+        sources[0]["upstream_source_id"] = "S-0003"
+        sources[2]["upstream_source_id"] = "S-0004"
+        sources[1]["upstream_source_id"] = "S-0004"
+        result = triangulate(spec, data=data)
+        self.assertEqual(result["status"], "insufficient")
+        self.assertEqual(result["methods"][0]["origin_groups"], ["ORIGIN-1", "ORIGIN-3", "ORIGIN-4"])
+
+    def test_invalid_lineage_cannot_establish_independence(self):
+        for upstream in ("S-0001", "S-0099"):
+            with self.subTest(upstream=upstream):
+                spec, data = fixture()
+                data["source-register"][0]["upstream_source_id"] = "S-0003"
+                data["source-register"][2]["upstream_source_id"] = upstream
+                with self.assertRaisesRegex(InputError, "循环|有效来源"):
+                    triangulate(spec, data=data)
+
+    def test_metric_classification_and_currency_round_trip(self):
+        spec, data = fixture()
+        spec.update(metric_type="annual_revenue", currency="CNY")
+        result = triangulate(spec, data=data)
+        self.assertEqual((result["metric_type"], result["currency"]), ("annual_revenue", "CNY"))
+        for changes in ({"metric_type": "gmv"}, {"currency": "cny"}, {"currency": []}):
+            with self.subTest(changes=changes), self.assertRaises(InputError):
+                triangulate({**spec, **changes}, data=data)
+
     def test_same_evidence_is_not_independent(self):
         spec, data = fixture()
         spec["methods"][1]["inputs"]["x"]["evidence_ids"] = ["E-0001"]
@@ -251,17 +279,53 @@ class TriangulationTests(unittest.TestCase):
         three = triangulate(spec, data=data)
         self.assertEqual((three["confidence"], three["central"]), ("medium", 1.5))
         spec["methods"][2]["model"] = "disclosure"
+        # 模型名与来源 ID 均不能替代对原始披露金额的核对。
+        self.assertEqual(triangulate(spec, data=data)["confidence"], "medium")
+        method = spec["methods"][2]
+        method["anchor_evidence_id"] = "E-0005"
+        self.assertEqual(triangulate(spec, data=data)["confidence"], "medium")
+        evidence = data["evidence-ledger"][-1]
+        evidence.update(entity_id=spec["entity_id"], scope=spec["scope"], unit="亿元", numeric=True, value=1.5,
+                        period_start="2024-01-01", period_end="2024-12-31")
+        source = data["source-register"][-1]
+        source.update(grade="S", access_status="full_text", time_scope="as_of", authenticity="checked")
+        method["formula"] = "x + change"
+        method["inputs"]["x"].update(low=1.5, high=1.5)
+        method["inputs"]["change"] = {"basis": "assumption", "unit": "亿元", "low": -0.5, "base": 0, "high": 0.5,
+                                      "evidence_ids": [], "rationale": "独立的教学增长情景"}
         anchored = triangulate(spec, data=data)
         self.assertEqual((anchored["confidence"], anchored["confidence_name"]), ("high", "高"))
         self.assertIn("有披露锚点", anchored["confidence_basis"])
         # 有锚点但方法中点偏差超过 15%：降为中；超过 30%：降为低。
-        spec["methods"][2]["inputs"]["x"].update(low=1, base=1.2, high=1.3)
+        for change in ({"value": 15}, {"unit": "人"}, {"scope": "segment"}, {"attribute": "forecast"}):
+            with self.subTest(change=change):
+                modified = copy.deepcopy(data)
+                modified["evidence-ledger"][-1].update(change)
+                self.assertEqual(triangulate(spec, data=modified)["confidence"], "medium")
+        method["inputs"]["change"].update(low=-0.5, base=-0.3, high=-0.2)
         self.assertEqual(triangulate(spec, data=data)["confidence"], "medium")
-        spec["methods"][2]["inputs"]["x"].update(low=1, base=1.01, high=1.02)
+        method["inputs"]["change"].update(low=-0.5, base=-0.49, high=-0.48)
         self.assertEqual(triangulate(spec, data=data)["confidence"], "low")
         divergent = copy.deepcopy(spec)
-        divergent["methods"][2]["inputs"]["x"].update(low=3, base=3, high=4)
+        divergent["methods"][2]["inputs"]["change"].update(low=1.5, base=1.5, high=2.5)
         self.assertEqual(triangulate(divergent, data=data)["confidence"], "low")
+
+    def test_each_independent_group_must_earn_its_own_grade(self):
+        spec, data = fixture()
+        for n in (3, 4):
+            spec["methods"].append(self.independent_method(n))
+        # M4 引用 M2 和 M3 的原件，只能与 M1 成组。两者的证据不能抬高另一组评级。
+        anchor = spec["methods"][-1]
+        anchor.update(model="disclosure", anchor_evidence_id="E-0004")
+        anchor["inputs"]["x"].update(low=1.5, high=1.5, evidence_ids=["E-0002", "E-0003", "E-0004"])
+        data["evidence-ledger"][-1].update(entity_id=spec["entity_id"], scope=spec["scope"], unit="亿元",
+                                           numeric=True, value=1.5, period_start="2024-01-01", period_end="2024-12-31")
+        data["source-register"][-1].update(grade="S", access_status="full_text", time_scope="as_of",
+                                           authenticity="checked")
+        result = triangulate(spec, data=data)
+        self.assertTrue(result["methods"][-1]["confirmed_anchor"])
+        self.assertEqual(result["confidence"], "medium")
+        self.assertIn("M1, M2, M3", result["confidence_basis"])
 
     def test_method_limit_is_ten_and_results_load_for_report(self):
         spec, data = fixture()

@@ -545,6 +545,10 @@ def candidates(coverage, data, as_of):
     return sorted(rows, key=lambda r: (r["report_date"], r["research_id"]), reverse=True)
 
 
+def has_search_hit(row, idx):
+    return any(idx["search-log"].get(qid, {}).get("status") == "found" for qid in row["search_ids"] or [])
+
+
 def coverage_state(row, data, cfg):
     reports = candidates(row, data, cfg["as_of_date"])
     if not reports:
@@ -560,9 +564,10 @@ def coverage_state(row, data, cfg):
     covered_events = set().union(*(set(r["event_dates"] or []) for r in latest))
     # 框架与历史年报不要求重写；事件专门项负责覆盖新事件。
     event_ok = row["category"] not in ("event_update", "official_event") or events <= covered_events
-    gap = indices(data)["gap-register"].get(row["gap_id"])
+    idx = indices(data)
+    gap = idx["gap-register"].get(row["gap_id"])
     complete = (complete and event_ok and row["search_status"] == "found"
-                and bool(row["search_ids"]) and bool(row["latestness_checked_at"])
+                and has_search_hit(row, idx) and bool(row["latestness_checked_at"])
                 and row["event_coverage"] in ("covered", "not_applicable")
                 and (not gap or gap["status"] == "closed"))
     return "complete" if complete else "partial" if any_read else "incomplete"
@@ -832,6 +837,8 @@ def research_errors(cfg, data):
                 errors.append(f"{cid}：未满足必读类别，必须登记开放缺口")
         if row["search_status"] != "not_executed" and not row["search_ids"]:
             errors.append(f"{cid}：宣称检索已执行却无检索记录")
+        elif row["search_status"] == "found" and not has_search_hit(row, idx):
+            errors.append(f"{cid}：声称已找到研报，但关联检索日志没有命中记录")
         for qid in row["search_ids"] or []:
             if idx["search-log"].get(qid, {}).get("status") == "not_executed":
                 errors.append(f"{cid}：计划不能冒充已执行检索")

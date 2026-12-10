@@ -1,4 +1,5 @@
 """验证主报告的阅读稿、可见正文、图表和底稿链接，避免仅检查隐藏数据。"""
+import hashlib
 import json
 import re
 from html.parser import HTMLParser
@@ -20,6 +21,7 @@ class ReportParser(HTMLParser):
         self.ids = []
         self.figures = 0
         self.external_assets = []
+        self.audit_links = []
         self.svg_signature = []
         self.image_signature = []
         self.in_svg = False
@@ -38,6 +40,8 @@ class ReportParser(HTMLParser):
             self.image_signature.append(sorted(attrs.items()))
             if not attrs.get("src", "").startswith("data:image/") or "srcset" in attrs:
                 self.external_assets.append("img")
+        if tag == "a" and "audit-link" in (attrs.get("class") or "").split():
+            self.audit_links.append(attrs.get("href"))
         if tag == "figure" and "chart" in attrs.get("class", "").split():
             self.figures += 1
         if tag == "svg":
@@ -76,7 +80,8 @@ def inspect_html(path, cfg, data, require_current=False, visual_review=None, est
         if len(parser.payloads) != 1:
             raise InputError("HTML 需包含且只包含一个 report-data 阅读稿")
         payload = json.loads(parser.payloads[0])
-        if not isinstance(payload, dict) or set(payload) not in ({"content", "project", "audit_file"}, {"content", "project", "audit_file", "media"}):
+        required = {"content", "project", "audit_file"}
+        if not isinstance(payload, dict) or not required <= set(payload) <= required | {"media", "audit_snapshot"}:
             raise InputError("HTML 阅读稿封装格式不符")
         expected_project = {k: cfg[k] for k in ("target_id", "as_of_date", "purpose", "report_status")}
         if payload["project"] != expected_project:
@@ -112,15 +117,35 @@ def inspect_html(path, cfg, data, require_current=False, visual_review=None, est
         audit = payload["audit_file"]
         if not isinstance(audit, str) or audit != Path(path).stem + "-audit.md":
             raise InputError("底稿需为同目录的 <主报告名>-audit.md")
-        if not (Path(path).parent / audit).is_file():
+        if parser.audit_links != [audit]:
+            errors.append("HTML 的底稿链接必须唯一并指向该报告同目录的配对底稿")
+        audit_path = Path(path).parent / audit
+        if not audit_path.is_file():
             errors.append("独立核验底稿不存在，请随 HTML 一起交付")
-        expected, _ = render(payload["content"], cfg, data, audit, media=payload.get("media", {}), estimates=estimates)
+        else:
+            audit_text = audit_path.read_text(encoding="utf-8")
+            if not audit_text.strip():
+                errors.append("独立核验底稿为空，请重新生成报告与底稿")
+            elif "audit_snapshot" not in payload:
+                warnings.append("此 HTML 未记录底稿校验值，仅确认同名底稿非空；要核验配对，请重新生成报告与底稿。")
+            else:
+                snapshot = payload["audit_snapshot"]
+                if not isinstance(snapshot, dict) or set(snapshot) != {"bytes", "sha256"}:
+                    raise InputError("底稿校验信息格式不符")
+                size, digest = snapshot["bytes"], snapshot["sha256"]
+                if type(size) is not int or size <= 0 or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+                    raise InputError("底稿生成部分的长度或 SHA-256 校验值无效")
+                # 换行统一为 LF；文末允许追加独立的人工复核记录。
+                generated = audit_text.encode("utf-8")[:size]
+                if len(generated) != size or hashlib.sha256(generated).hexdigest() != digest:
+                    errors.append("独立核验底稿的生成部分与 HTML 不匹配；请使用配对底稿或重新生成，人工复核记录可追加到文末")
+        expected, _ = render(payload["content"], cfg, data, audit, media=payload.get("media", {}), validation=result)
         reference = ReportParser()
         reference.feed(expected)
         if parser.text.split() != reference.text.split() or parser.svg_signature != reference.svg_signature or parser.image_signature != reference.image_signature:
             errors.append("HTML 可见正文或图形与阅读稿/项目不一致；修改阅读稿后重新生成")
         if parser.external_assets:
             errors.append("主报告依赖外部脚本、样式或图片，不满足离线阅读要求")
-    except (InputError, ValueError, TypeError, KeyError) as exc:
+    except (InputError, ValueError, TypeError, KeyError, OSError) as exc:
         errors.append(f"HTML 阅读稿：{exc}")
     return parser.text, errors, warnings

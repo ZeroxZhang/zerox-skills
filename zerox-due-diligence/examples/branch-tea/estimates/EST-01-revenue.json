@@ -1,6 +1,8 @@
 {
   "estimate_id": "EST-01",
   "metric": "枝间零售2025年单体营收",
+  "metric_type": "annual_revenue",
+  "currency": "CNY",
   "entity_id": "ENT-0002",
   "scope": "standalone",
   "period": "2025-01-01/2025-12-31",

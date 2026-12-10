@@ -140,8 +140,8 @@ def svg_chart(block, chart_id):
     return f'<svg viewBox="0 0 {width} {height}" role="img" aria-labelledby="{chart_id}-title {chart_id}-desc">{title}{desc}{"".join(shapes)}</svg>'
 
 
-def render(content, cfg, data, audit_name, media=None, estimates=None):
-    result = validate_content(content, cfg, data, estimates)
+def render(content, cfg, data, audit_name, media=None, estimates=None, *, audit_snapshot=None, validation=None):
+    result = validation if validation is not None else validate_content(content, cfg, data, estimates)
     media = validate_media(content, {} if media is None else media)
     entities = {r["entity_id"]: r["legal_name"] for r in data["entity-map"]}
     entities["industry"] = "行业口径"
@@ -236,14 +236,25 @@ def render(content, cfg, data, audit_name, media=None, estimates=None):
         if kind == "revenue":
             scope = {"consolidated": "合并口径", "standalone": "单体口径", "segment": "分部口径"}[block["scope"]]
             meta = f'{block["currency"]} · {entities[block["entity_id"]]} · {scope}'
+            if not block["rows"] and any(e["entity_id"] == block["entity_id"] and e["entity_type"] == "brand"
+                                         for e in data["entity-map"]):
+                meta = f'{entities[block["entity_id"]]} · 经营主体待核实'
             rows = []
-            for row in sorted(block["rows"], key=lambda r: r["period"], reverse=True):
+            by_period = {row["period"]: row for row in block["rows"]}
+            for period in result["reader_coverage"]["revenue_disclosure"]["periods_newest_first"]:
+                row = by_period[period]
                 if row["kind"] == "estimate":
                     amount, extra = f'{number(row["low"])}–{number(row["high"])}', ""
                     if row.get("central") is not None:
                         extra = f'<small>中枢约 {number(row["central"])}</small>'
                     confidence = REVENUE_CONFIDENCE[row["confidence"]]
                     basis = f'估算底稿 {row["estimate_id"]} {citations(row["evidence_ids"])}'
+                    estimate = (estimates or {}).get(row["estimate_id"])
+                    if estimate and estimate["status"] == "divergent":
+                        extra = "<small>各方法区间的外包络，无共同区间</small>"
+                        ranges = [f'{rich(p["label"])} {number(p["low"])}–{number(p["high"])} {esc(block["unit"])}'
+                                  for p in estimate["presentation"]["points"]]
+                        basis += "<br>" + "<br>".join(ranges)
                 else:
                     amount, extra, confidence = number(row["value"]), "", "—"
                     basis = citations(row["evidence_ids"])
@@ -302,6 +313,8 @@ def render(content, cfg, data, audit_name, media=None, estimates=None):
     js = (ROOT / "assets/report.js").read_text(encoding="utf-8")
     snapshot = {k: cfg[k] for k in ("target_id", "as_of_date", "purpose", "report_status")}
     envelope = {"content":content,"project":snapshot,"audit_file":audit_name}
+    if audit_snapshot is not None:
+        envelope["audit_snapshot"] = audit_snapshot
     if content["version"] in ("1.2", "1.3"):
         envelope["media"] = media
     payload = json.dumps(envelope, ensure_ascii=False,allow_nan=False).replace("<","\\u003c").replace(">","\\u003e").replace("&","\\u0026")

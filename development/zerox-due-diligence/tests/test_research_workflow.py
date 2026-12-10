@@ -11,7 +11,7 @@ ROOT = Path(os.environ.get("zerox_dd_root", Path(__file__).resolve().parents[3] 
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from common import (CONTRACT, InputError, brand_resolution, candidates, check_key_questions, completion_errors,
-                    dumps, edge_active, listed_entities, load_config, load_json, read_project, record,
+                    dumps, edge_active, listed_entities, load_config, load_json, read_project, record, research_errors,
                     semantic_errors, structural_errors, sync_coverage)
 from init_project import initialize
 from search_plan import plan
@@ -295,6 +295,33 @@ class ResearchWorkflowTests(unittest.TestCase):
         self.assertEqual(next(t for t in company if t["task_type"] == "revenue_disclosure")["depends_on"], [])
         self.assertEqual([t for t in plan(self.cfg, self.data)["tasks"] if t.get("entity_id") == "ENT-0003" and t["task_type"].startswith("revenue")], [])
 
+    def test_revenue_queries_use_verified_operators_and_distinct_dependencies(self):
+        self.data["entity-map"].append(entity(4))
+        self.data["entity-map"].append(entity(5))
+        self.data["entity-relations"].extend([
+            relation(4, "ENT-0004", "ENT-0001", "operator"),
+            relation(5, "ENT-0005", "ENT-0001", "licensee"),
+        ])
+        tasks = [t for t in plan(self.cfg, self.data)["tasks"] if t["task_type"].startswith("revenue_")]
+        self.assertEqual({t["entity_id"] for t in tasks}, {"ENT-0002", "ENT-0004"})
+        self.assertEqual(len({t["task_id"] for t in tasks}), 4)
+        for number in (2, 4):
+            disclosure, drivers = [t for t in tasks if t["entity_id"] == f"ENT-{number:04}"]
+            self.assertIn(f'"合成主体{number}"', disclosure["query"])
+            self.assertIn(f'"合成主体{number}"', drivers["query"])
+            self.assertEqual(drivers["depends_on"], [disclosure["task_id"]])
+            self.assertEqual(disclosure["depends_on"], ["brand:ENT-0001:resolution"])
+
+    def test_unresolved_operator_defers_revenue_query(self):
+        self.data["entity-relations"][0] = relation(
+            1, "ENT-0002", "ENT-0001", "operator", verification="pending", effective_from=None)
+        tasks = [t for t in plan(self.cfg, self.data)["tasks"] if t["task_type"].startswith("revenue_")]
+        self.assertEqual(len(tasks), 1)
+        self.assertEqual(tasks[0]["task_type"], "revenue_disclosure")
+        self.assertEqual(tasks[0]["depends_on"], ["brand:ENT-0001:resolution"])
+        self.assertEqual(tasks[0]["status"], "not_executed")
+        self.assertIsNone(tasks[0]["query"])
+
     def undated_source(self, **changes):
         raw = {**self.data["source-register"][0], "published_date": None,
                "grade_reason": "页面未载明发布日期；仅证明访问当日可读，不能推定此前已发布。"}
@@ -310,6 +337,49 @@ class ResearchWorkflowTests(unittest.TestCase):
                "reading_status": "unread", "relevance": "direct"}
         raw.update(changes)
         return record("research-register", raw)
+
+    def test_listed_coverage_requires_an_actual_hit_and_accepts_shared_discovery_logs(self):
+        self.data["entity-map"][1] = entity(2, listing_status="listed", exchange="TEST", security_code="123")
+        self.cfg["constraints"]["network"] = "online"
+        sync_coverage(self.cfg, self.data)
+        coverage = self.data["research-coverage"]
+        self.assertGreater(len(coverage), 1)
+        self.data["search-log"] = [record("search-log", {
+            "search_id": "Q-0001", "entity_id": "ENT-0002", "searched_at": "2026-10-20T12:00:00+08:00",
+            "channel": "授权材料目录", "query": "合成主体年度与研究材料", "purpose": "查找本次必读资料",
+            "status": "failed",
+        })]
+        for number, row in enumerate(coverage, 1):
+            category = row["category"]
+            source_id = f"S-{number:04}"
+            if number > 1:
+                self.data["source-register"].append(record("source-register", {
+                    **self.data["source-register"][0], "source_id": source_id,
+                    "locator": f"https://example.invalid/research/{number}",
+                }))
+            self.data["research-register"].append(self.research_record(
+                research_id=f"R-{number:04}", source_id=source_id, categories=[category],
+                category_relevance={category: "材料直接回答此类别问题"}, reading_status="analyzed",
+                relevant_sections="第一节", interests="合成材料", key_views="当前经营变化", assumptions="同口径比较",
+                risks="盘点日后的变化待查", decision_impact="更新经营判断"))
+            row.update(search_status="found", search_ids=["Q-0001"], latestness_checked_at="2026-10-20T12:00:00+08:00")
+        for gap in self.data["gap-register"]:
+            gap["status"] = "closed"
+        sync_coverage(self.cfg, self.data)
+        self.assertEqual(self.cfg["research_gate"], "partial")
+        self.assertTrue(all(row["gate_status"] == "partial" for row in coverage))
+        self.assertTrue(any("没有命中记录" in error for error in research_errors(self.cfg, self.data)))
+        self.data["search-log"].append(record("search-log", {
+            **self.data["search-log"][0], "search_id": "Q-0002", "status": "found",
+            "source_ids": [report["source_id"] for report in self.data["research-register"]],
+        }))
+        for row in coverage:
+            row["search_ids"].append("Q-0002")
+        sync_coverage(self.cfg, self.data)
+        self.assertEqual(self.cfg["research_gate"], "complete")
+        self.assertEqual(structural_errors(self.data, self.cfg), [])
+        self.assertEqual(semantic_errors(self.cfg, self.data), [])
+        self.assertEqual(research_errors(self.cfg, self.data), [])
 
     def test_undated_source_can_support_observed_current_information(self):
         self.data["source-register"] = [self.undated_source()]

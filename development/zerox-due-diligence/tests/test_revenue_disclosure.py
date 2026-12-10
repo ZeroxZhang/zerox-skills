@@ -10,7 +10,7 @@ from pathlib import Path
 ROOT = Path(os.environ.get("zerox_dd_root", Path(__file__).resolve().parents[3] / "zerox-due-diligence"))
 sys.path.insert(0, str(ROOT / "scripts"))
 
-from common import InputError, csv_text, dumps, read_project, record  # noqa: E402
+from common import InputError, csv_text, dumps, load_json, read_project, record  # noqa: E402
 from check_html_report import inspect_html  # noqa: E402
 from check_report import check  # noqa: E402
 from init_project import initialize  # noqa: E402
@@ -39,7 +39,7 @@ class RevenueDisclosureTests(unittest.TestCase):
                 "evidence_id": f"E-{index:04d}", "source_id": f"S-{index:04d}", "entity_id": cfg["target_id"],
                 "module": "12", "locator": f"合成资料第 {index} 行", "excerpt": "仅用于验证报告处理逻辑。",
                 "period_start": "2025-01-01", "period_end": "2025-12-31", "geography": "测试地区",
-                "currency": "CNY", "unit": "家", "accounting_basis": "测试口径", "scope": "standalone",
+                "currency": "CNY", "unit": "家" if index == 1 else "万元", "accounting_basis": "测试口径", "scope": "standalone",
                 "attribute": "actual", "numeric": True, "value": 10 * index, "limitations": "完全合成的测试数据"}))
         evidence.append(record("evidence-ledger", {
             "evidence_id": "E-0003", "source_id": "S-0001", "entity_id": cfg["target_id"], "module": "12",
@@ -47,7 +47,16 @@ class RevenueDisclosureTests(unittest.TestCase):
             "period_end": "2027-12-31", "geography": "测试地区", "currency": "CNY", "unit": "万元",
             "accounting_basis": "测试口径", "scope": "standalone", "attribute": "forecast", "numeric": True,
             "value": 30, "limitations": "完全合成的测试数据"}))
-        for table, rows in (("source-register", sources), ("evidence-ledger", evidence)):
+        claims = [record("claim-register", {
+            "claim_id": "C-0001", "statement": "合成测试营业收入估算", "label": "【推断】", "entity_id": cfg["target_id"],
+            "module": "12", "materiality": "major", "verification": "pending", "confidence": "low",
+            "attribute": "estimate", "numeric": True, "scope": "standalone", "assumptions": "测试经营假设"})]
+        links = [record("claim-evidence", {
+            "link_id": f"CE-{index:04d}", "claim_id": "C-0001", "evidence_id": f"E-{index:04d}",
+            "relation": "supports", "applicable_scope": "合成单体", "bridge": "按模型公式及测试情景折算"})
+                 for index in (1, 2)]
+        for table, rows in (("source-register", sources), ("evidence-ledger", evidence),
+                            ("claim-register", claims), ("claim-evidence", links)):
             (self.project / f"{table}.csv").write_text(csv_text(table, rows), encoding="utf-8")
         self.cfg, self.data = read_project(self.project)
         self.target = self.cfg["target_id"]
@@ -107,7 +116,8 @@ class RevenueDisclosureTests(unittest.TestCase):
             return {"low": low, "base": base, "high": high, "unit": unit, "basis": basis, "evidence_ids": ids,
                     "rationale": rationale}
         return {"estimate_id": "EST-01", "metric": "2024年营业收入", "entity_id": self.target, "scope": "standalone",
-                "period": "2024-01-01/2024-12-31", "unit": "万元", "purpose": "合成测试", "claim_id": None,
+                "period": "2024-01-01/2024-12-31", "unit": "万元", "purpose": "合成测试", "claim_id": "C-0001",
+                "metric_type": "annual_revenue", "currency": "CNY",
                 "methods": [
                     {"method_id": "M1", "name": "门店法", "model": "bottom_up", "formula": "stores * output", "inputs": {
                         "stores": item(10, 10, 10, "家", "evidence", ["E-0001"], "合成证据"),
@@ -193,6 +203,70 @@ class RevenueDisclosureTests(unittest.TestCase):
         self.data["evidence-ledger"][1]["scope"] = "standalone"
         self.assertEqual(self.validate(self.content)["reader_coverage"]["revenue_disclosure"]["rows"], 1)
 
+    def test_direct_rows_require_matching_amount_currency_unit_and_annual_period(self):
+        for kind in ("actual", "company_claim"):
+            for changes in ({"value": 9999999}, {"evidence_ids": ["E-0001"], "value": 10}, {"period": "2024"}):
+                with self.subTest(kind=kind, changes=changes), self.assertRaisesRegex(InputError, "数值证据"):
+                    self.validate(self.content_with_revenue(self.revenue(rows=[self.actual_row(kind=kind, **changes)])))
+        with self.assertRaisesRegex(InputError, "数值证据"):
+            self.validate(self.content_with_revenue(self.revenue(currency="USD")))
+        report = self.content_with_revenue(self.revenue(rows=[self.actual_row(value=200000)], unit="元"))
+        self.assertEqual(self.validate(report)["reader_coverage"]["revenue_disclosure"]["status"], "disclosed")
+        for incomplete in ("2025 Q1", "2025上半年", "2025-01-01/2025-03-31"):
+            with self.subTest(incomplete=incomplete), self.assertRaisesRegex(InputError, "完整会计年度"):
+                self.validate(self.content_with_revenue(self.revenue(rows=[self.actual_row(period=incomplete)])))
+
+    def test_off_calendar_year_and_duplicate_period_labels(self):
+        source = self.data["evidence-ledger"][1]
+        source.update(period_start="2025-04-01", period_end="2026-03-31")
+        row = self.actual_row(period="2025-04-01/2026-03-31")
+        self.assertEqual(self.validate(self.content_with_revenue(self.revenue(rows=[row])))["reader_coverage"]
+                         ["revenue_disclosure"]["status"], "disclosed")
+        with self.assertRaisesRegex(InputError, "期间重复"):
+            self.validate(self.content_with_revenue(self.revenue(rows=[row, self.actual_row(period="FY2026")])))
+        self.cfg["as_of_date"] = "2026-03-30"
+        with self.assertRaisesRegex(InputError, "尚未结束"):
+            self.validate(self.content_with_revenue(self.revenue(rows=[row])))
+
+    def test_estimates_identify_the_metric_currency_claim_and_full_year(self):
+        report = self.content_with_revenue(self.revenue(rows=[self.estimate_row()]))
+        estimates, _, _ = self.write_estimate()
+        self.data["claim-register"][0]["confidence"] = "high"
+        with self.assertRaisesRegex(InputError, "置信度高于估算底稿"):
+            self.validate(report, estimates)
+        self.data["claim-register"][0]["confidence"] = "low"
+        for changes, message in (({"currency": "USD"}, "currency"), ({"claim_id": None}, "claim_id"),
+                                 ({"period": "2024-01-01/2024-03-31"}, "完整会计年度")):
+            spec = self.estimate_spec()
+            spec.update(changes)
+            estimates, errors, _ = self.write_estimate(spec)
+            self.assertFalse(errors, errors)
+            with self.subTest(changes=changes), self.assertRaisesRegex(InputError, message):
+                self.validate(report, estimates)
+        spec = self.estimate_spec()
+        spec.pop("metric_type")
+        spec["metric"] = "年度 GMV"
+        estimates, errors, _ = self.write_estimate(spec)
+        self.assertFalse(errors, errors)
+        with self.assertRaisesRegex(InputError, "metric_type"):
+            self.validate(report, estimates)
+
+    def test_brand_revenue_belongs_to_verified_operator(self):
+        example = ROOT / "examples/branch-tea"
+        cfg, data = read_project(example)
+        content = load_json(example / "report-content.json")
+        estimates, errors, _ = load_estimates(example, cfg, data)
+        self.assertFalse(errors, errors)
+        block = next(b for section in content["sections"] for b in section["blocks"] if b["type"] == "revenue")
+        block["entity_id"] = "ENT-0003"  # 已登记的商标权利人
+        with self.assertRaisesRegex(InputError, "已核实的经营主体"):
+            validate_content(content, cfg, data, estimates)
+        data["entity-relations"] = []
+        block.update(entity_id=cfg["target_id"], rows=[], gap_id="G-0001")
+        data["gap-register"][0]["entity_id"] = cfg["target_id"]
+        result = validate_content(content, cfg, data, estimates)
+        self.assertEqual(result["reader_coverage"]["revenue_disclosure"]["status"], "unavailable")
+
     def test_financial_explanation_must_follow_revenue_status(self):
         content = copy.deepcopy(self.content)
         self.financial(content, "unknown")
@@ -217,6 +291,7 @@ class RevenueDisclosureTests(unittest.TestCase):
         for changes, message in (({"rows": []}, "开放缺口"), ({"rows": [], "gap_id": "G-9999"}, "缺口不存在")):
             with self.subTest(changes=changes), self.assertRaisesRegex(InputError, message):
                 self.validate(self.content_with_revenue(self.revenue(**changes)))
+        self.data["evidence-ledger"][1].update(period_start="2020-01-01", period_end="2020-12-31")
         stale = self.content_with_revenue(self.revenue(rows=[self.actual_row(period="2020")]))
         with self.assertRaisesRegex(InputError, "最近 3 个完整会计年度没有可披露的年度收入"):
             self.validate(stale)
@@ -289,6 +364,10 @@ class RevenueDisclosureTests(unittest.TestCase):
         block = self.revenue(rows=[divergent])
         result = self.validate(self.content_with_revenue(block), estimates)
         self.assertEqual(result["reader_coverage"]["revenue_disclosure"]["status"], "disclosed")
+        html = self.render(self.content_with_revenue(block), estimates)
+        self.assertIn("各方法区间的外包络，无共同区间", html)
+        self.assertIn("90–110 万元", html)
+        self.assertIn("200–250 万元", html)
         with self.assertRaisesRegex(InputError, "没有中枢"):
             self.validate(self.content_with_revenue(self.revenue(rows=[self.estimate_row(low=90, high=250)])), estimates)
 

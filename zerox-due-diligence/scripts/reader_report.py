@@ -1,5 +1,6 @@
 """生成阅读型 HTML 主报告和独立核验底稿；不自动生成事实、分析或研究完成声明。"""
 import argparse
+import hashlib
 import tempfile
 from pathlib import Path
 
@@ -7,7 +8,7 @@ from common import cli, dumps, fail, load_json, read_project, safe_write, struct
 from build_audit_report import build as build_audit
 from report_html import render
 from report_media import load_media
-from report_model import CURRENT_VERSION
+from report_model import CURRENT_VERSION, validate_content
 from triangulate import load_estimates
 from visual_review import review_visuals
 
@@ -59,7 +60,7 @@ def build(project, output, sections=None, overwrite=False, content=None):
     estimates, estimate_errors, _ = load_estimates(project, cfg, data)
     if estimate_errors:
         fail("无法组装含估算错误的数据：" + "；".join(estimate_errors))
-    document, validation = render(content, cfg, data, audit.name, media=load_media(content, project), estimates=estimates)
+    validation = validate_content(content, cfg, data, estimates)
     visual_review = review_visuals(content)
     # 先完整生成两个文件；检查失败不写入最终目录。
     with tempfile.TemporaryDirectory(prefix="zerox-report-") as tmp:
@@ -70,6 +71,12 @@ def build(project, output, sections=None, overwrite=False, content=None):
             "judgment": content["scope_note"],
         })
         audit_text = tmp_audit.read_text(encoding="utf-8") + visual_audit(visual_review)
+    audit_text += "\n## 人工复核补记\n\n请在文末追加复述、图表核对与其他人工复核记录。\n"
+    audit_text = audit_text.replace("\r\n", "\n").replace("\r", "\n")
+    generated = audit_text.encode("utf-8")
+    audit_snapshot = {"bytes": len(generated), "sha256": hashlib.sha256(generated).hexdigest()}
+    document, _ = render(content, cfg, data, audit.name, media=load_media(content, project),
+                         audit_snapshot=audit_snapshot, validation=validation)
     safe_write(audit, audit_text, overwrite)
     safe_write(output, document, overwrite)
     return {"output": str(output), "audit": str(audit), "artifact_role": "reader_report",

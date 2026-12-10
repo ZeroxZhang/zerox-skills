@@ -10,8 +10,9 @@ from pathlib import Path
 from common import CONTRACT, InputError, cli, emit, fail, finite as common_finite, indices, load_json, read_project
 
 TOP_FIELDS = {"estimate_id", "metric", "entity_id", "scope", "period", "unit", "purpose", "claim_id", "methods"}
+TOP_OPTIONAL = {"metric_type", "currency"}
 METHOD_FIELDS = {"method_id", "name", "formula", "inputs", "limitations"}
-METHOD_OPTIONAL = {"unit_factor", "model"}
+METHOD_OPTIONAL = {"unit_factor", "model", "anchor_evidence_id"}
 INPUT_FIELDS = {"low", "base", "high", "unit", "basis", "evidence_ids", "rationale"}
 STATUS_NAMES = {"triangulated": "多方法交叉印证", "divergent": "方法结果分歧", "insufficient": "独立方法不足"}
 MEANING = "估算是本项目的推断，不是披露数据；区间来自输入上下限的组合，不是统计置信区间。"
@@ -129,34 +130,84 @@ def check_input(name, item, label):
     return values
 
 
+def source_origin_groups(source_id, sources, label):
+    """同源组沿转载链继承；循环和断链不能证明独立。"""
+    groups, visited = set(), set()
+    if not source_id:
+        fail(f"{label} 缺少有效来源")
+    while source_id:
+        if source_id in visited:
+            fail(f"{label} 的来源链存在循环：{source_id}")
+        visited.add(source_id)
+        source = sources.get(source_id)
+        origin = source.get("origin_group") if source else None
+        if not isinstance(origin, str) or not origin.strip():
+            fail(f"{label} 缺少有效来源或同源组：{source_id}")
+        groups.add(origin.strip())
+        source_id = source.get("upstream_source_id")
+    return groups
+
+
+def confirmed_anchor(method, spec, idx):
+    """支持升级置信度的锚点须在公式中保留原件披露的定量实数。"""
+    eid = method.get("anchor_evidence_id")
+    if eid is None or idx is None:
+        return False
+    row = idx["evidence-ledger"][eid]
+    source = idx["source-register"][row["source_id"]]
+    if (row.get("attribute") != "actual" or row.get("numeric") is not True
+            or row.get("entity_id") != spec["entity_id"] or row.get("scope") != spec["scope"]
+            or not row.get("period_start") or not row.get("period_end")
+            or source.get("grade") != "S" or source.get("authenticity") != "checked"
+            or source.get("access_status") not in ("full_text", "partial_text")
+            or source.get("time_scope") != "as_of" or source.get("upstream_source_id")):
+        return False
+    if spec.get("currency") and row.get("currency") != spec["currency"]:
+        return False
+    # 锚点使用原单位和确定金额；外推、场景折减和单位转换通过其他输入或因子表达。
+    return any(item["basis"] == "evidence" and eid in item["evidence_ids"]
+               and item["unit"] == row.get("unit") == spec["unit"]
+               and item["low"] == item["base"] == item["high"] == row.get("value")
+               for item in method["inputs"].values())
+
+
 def rate_confidence(backed, groups, status):
-    """按独立方法数量、一致性和披露锚点评定置信度；规则见 references/revenue-estimation.md。"""
+    """各组独立评定后取最低等级，以免把一组的锚点和另一组的一致性拼在一起。"""
     if status != "triangulated":
         return "low", "尚未形成独立方法的交叉印证，只能评为低。"
-    size = max(len(g["method_ids"]) for g in groups)
-    spreads = []
+    by_id = {m["method_id"]: m for m in backed}
+    ratings = []
     for group in groups:
-        if len(group["method_ids"]) != size:
-            continue
-        centers = [(m["low"] + m["high"]) / 2 for m in backed if m["method_id"] in group["method_ids"]]
-        mean = sum(centers) / len(centers)
-        spreads.append((max(centers) - min(centers)) / abs(mean) if mean else math.inf)
-    spread = max(spreads)
-    independent_ids = {mid for g in groups for mid in g["method_ids"]}
-    anchor = any(m["model"] == "disclosure" and m["method_id"] in independent_ids for m in backed)
-    basis = f"{size}种独立方法，{'有' if anchor else '无'}披露锚点，" + (
-        "方法中点偏差无法计算" if math.isinf(spread) else f"方法中点最大偏差{spread:.0%}")
-    if size >= 2 and anchor and spread <= 0.15:
-        return "high", basis
-    if size >= 2 and spread <= 0.30 and (size >= 3 or anchor):
-        return "medium", basis
-    return "low", basis
+        members = [by_id[mid] for mid in group["method_ids"]]
+        size = len(members)
+        centers = [m["low"] / 2 + m["high"] / 2 for m in members]
+        mean = sum(center / size for center in centers)
+        spread = (max(centers) - min(centers)) / abs(mean) if mean else math.inf
+        anchors = sorted(m["anchor_evidence_id"] for m in members if m["confirmed_anchor"])
+        basis = f"{size}种独立方法，{'有' if anchors else '无'}披露锚点，" + (
+            "方法中点偏差无法计算" if math.isinf(spread) else f"方法中点最大偏差{spread:.0%}")
+        grade = 0
+        if anchors:
+            basis += f"（锚点 {', '.join(anchors)}）"
+        if anchors and spread <= 0.15:
+            grade = 2
+        elif spread <= 0.30 and (size >= 3 or anchors):
+            grade = 1
+        if len(groups) > 1:
+            basis += f"（组 {', '.join(group['method_ids'])}，按各组最低评级）"
+        ratings.append((grade, -spread, basis))
+    grade, _, basis = min(ratings)
+    return ("low", "medium", "high")[grade], basis
 
 
 def triangulate(spec, cfg=None, data=None):
     warnings = []
-    if not isinstance(spec, dict) or set(spec) != TOP_FIELDS:
-        fail(f"估算文件需包含且仅包含 {sorted(TOP_FIELDS)}")
+    if not isinstance(spec, dict) or not TOP_FIELDS <= set(spec) <= TOP_FIELDS | TOP_OPTIONAL:
+        fail(f"估算文件需 {sorted(TOP_FIELDS)}，可选 {sorted(TOP_OPTIONAL)}")
+    if "metric_type" in spec and spec["metric_type"] != "annual_revenue":
+        fail("metric_type 需为 annual_revenue 或省略")
+    if "currency" in spec and not (isinstance(spec["currency"], str) and re.fullmatch(r"[A-Z]{3}", spec["currency"])):
+        fail("currency 需为三位大写字母币种代码或省略")
     if not isinstance(spec["estimate_id"], str) or not re.fullmatch(r"EST-[0-9]{2,}", spec["estimate_id"]):
         fail("estimate_id 格式为 EST-01")
     for key in ("metric", "period", "unit", "purpose"):
@@ -213,22 +264,26 @@ def triangulate(spec, cfg=None, data=None):
         if constants:
             warnings.append(f"{mid} 公式含常数 {constants}：只应是单位换算，经营假设请改为带依据的输入。")
         evidence_ids = list(dict.fromkeys(evidence_ids))
+        anchor_id = method.get("anchor_evidence_id")
+        if "anchor_evidence_id" in method and (model != "disclosure" or anchor_id not in evidence_ids):
+            fail(f"{mid}.anchor_evidence_id 须指向披露锚定方法的公式输入所引用的证据")
         groups = set()
         if idx:
             for eid in evidence_ids:
                 evidence = idx["evidence-ledger"].get(eid)
                 if not evidence:
                     fail(f"{mid} 引用的证据不存在：{eid}")
-                source = idx["source-register"].get(evidence["source_id"])
-                if not source or not isinstance(source.get("origin_group"), str) or not source["origin_group"].strip():
-                    fail(f"{mid} 的证据 {eid} 缺少有效来源或同源组，不能核对独立性")
-                groups.add(source["origin_group"])
+                groups.update(source_origin_groups(evidence["source_id"], idx["source-register"], f"{mid} 的证据 {eid}"))
                 if evidence["attribute"] == "forecast":
                     warnings.append(f"{mid} 使用了预测证据 {eid}；估算历史期间时须说明为何适用。")
         backed = len(assumptions) < len(ranges)
         if not backed:
             warnings.append(f"{mid} 的输入全部是假设，不能作为三角验证的一条独立方法。")
+        anchor = confirmed_anchor(method, spec, idx)
+        if model == "disclosure" and not anchor:
+            warnings.append(f"{mid} 的披露锚点未核实：指定 anchor_evidence_id 并核对原始披露、主体、范围、金额与单位；本方法不获锚点评级。")
         results.append({"method_id": mid, "name": method["name"], "model": model,
+                        "anchor_evidence_id": anchor_id, "confirmed_anchor": anchor,
                         "model_name": MODELS[model] if model else None, "formula": method["formula"],
                         "unit_factor": factor, "inputs": copy.deepcopy(method["inputs"]),
                         "low": finite(low * factor, f"{mid} 换算结果"), "base": finite(base * factor, f"{mid} 换算结果"),
@@ -325,7 +380,8 @@ def triangulate(spec, cfg=None, data=None):
                     + f"置信度{CONFIDENCE_NAMES[confidence]}（{confidence_basis}）。主要假设见底稿 {spec['estimate_id']}。",
             "points": points,
         }
-    return {"estimate_id": spec["estimate_id"], "metric": spec["metric"], "entity_id": spec["entity_id"],
+    return {"metric_type": spec.get("metric_type"), "currency": spec.get("currency"),
+            "estimate_id": spec["estimate_id"], "metric": spec["metric"], "entity_id": spec["entity_id"],
             "scope": spec["scope"], "period": spec["period"], "unit": spec["unit"], "purpose": spec["purpose"], "claim_id": spec["claim_id"],
             "status": status, "status_name": STATUS_NAMES[status],
             "independent_methods": independent_ids, "independent_groups": groups,

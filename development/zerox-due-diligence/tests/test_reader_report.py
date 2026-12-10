@@ -747,6 +747,7 @@ class ReaderReportTests(unittest.TestCase):
         _, errors, warnings = inspect_html(output, self.cfg, self.data)
         self.assertEqual(errors, [])
         self.assertTrue(any("旧版 1.0" in warning for warning in warnings))
+        self.assertTrue(any("未记录底稿校验值" in warning for warning in warnings))
         _, errors, _ = inspect_html(output, self.cfg, self.data, require_current=True)
         self.assertTrue(any("完成态报告必须使用 1.3" in error for error in errors))
         completed = check(self.project, output, mode="completed")
@@ -855,6 +856,37 @@ class ReaderReportTests(unittest.TestCase):
         output.with_name("report-audit.md").unlink()
         _, errors, _ = inspect_html(output, self.cfg, self.data)
         self.assertTrue(any("独立核验底稿不存在" in error for error in errors), errors)
+
+    def test_html_checker_rejects_empty_truncated_changed_or_wrong_audit(self):
+        output = self.project / "reports/report.html"
+        build(self.project, output, content=self.content)
+        audit = output.with_name("report-audit.md")
+        original = audit.read_text(encoding="utf-8")
+        other = output.with_name("other.html")
+        build(self.project, other, content={**self.content, "summary": "另一份报告的综合判断。[E-0001]"})
+        for label, changed in [
+            ("空白", "  \n"), ("截断", original[:30]), ("改写", "X" + original[1:]),
+            ("错配", other.with_name("other-audit.md").read_text(encoding="utf-8")),
+        ]:
+            with self.subTest(case=label):
+                audit.write_text(changed, encoding="utf-8")
+                errors = check(self.project, output)["errors"]
+                self.assertTrue(any("独立核验底稿" in error for error in errors), errors)
+
+    def test_html_checker_allows_appended_review_and_platform_line_endings(self):
+        output = self.project / "reports/report.html"
+        build(self.project, output, content=self.content)
+        audit = output.with_name("report-audit.md")
+        text = audit.read_text(encoding="utf-8") + "\n已复核第二章，保留证据范围说明。\n"
+        audit.write_bytes(text.replace("\n", "\r\n").encode("utf-8"))
+        self.assertEqual(check(self.project, output)["errors"], [])
+
+    def test_visible_audit_link_must_point_to_verified_file(self):
+        output = self.project / "reports/report.html"
+        build(self.project, output, content=self.content)
+        document = output.read_text(encoding="utf-8").replace('href="report-audit.md"', 'href="other.md"')
+        output.write_text(document, encoding="utf-8")
+        self.assertTrue(any("底稿链接" in error for error in check(self.project, output)["errors"]))
 
 
 if __name__ == "__main__":
