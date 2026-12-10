@@ -5,15 +5,17 @@ from pathlib import Path
 
 from common import (InputError, brand_resolution, cli, completion_errors, emit, finite, indices, iso_time, load_json,
                     read_project, research_errors, research_gate, semantic_errors, structural_errors)
+from check_html_report import inspect_html
 from source_registry import search_log_warnings, summarize_search_log
 from scoring import project_score
 from report_model import READER_TOPICS
-from triangulate import project_estimates
+from triangulate import load_estimates
 
 
 MANUAL_REVIEW = [
     "目标为品牌时，核对正文是否先讲清品牌背后的经营主体、商标权利人与所属集团，并区分品牌口径与公司/集团口径的数字。",
-    "核对每个估算是否至少两种互相独立、有证据的方法，正文只给区间并标为推断，分歧时分别列出而非取平均。",
+    "核对年度收入披露块：年度、币种单位、主体与合并/单体/分部口径是否写清；实数是否出自同一主体同一期间的披露；未能披露时原因、影响和开放缺口是否具体。估算须标为【推断】，区间、中枢与置信度与估算底稿一致，不得手工改数或用其计算利润率、估值。",
+    "核对每个估算是否至少两种互相独立、有证据的方法，正文只给区间并标为推断，分歧时分别列出而非取平均；估值反推只作数量级参照，不计入交叉验证。",
     "核对决策部分是否写出本报告与公司自述或主流看法不同的判断及依据；没有差异时说明为何同意主流看法。",
     "核对 key_questions 的每个回答能在正文找到对应论证，未回答或无法回答的问题在正文说明影响。",
     "逐章处理 visual_review 的编辑线索：可比数字、比例、区间、结构和业务关系应有合适图示；记录已转图或保留文字的理由，不用图片数或固定图数替代判断。",
@@ -44,6 +46,7 @@ MANUAL_REVIEW = [
 
 def check(project=None, report=None, mode="draft"):
     errors, warnings = [], []
+    revenue = None
     visual_review = None
     text = Path(report).read_text(encoding="utf-8") if report else ""
     if mode == "template":
@@ -65,12 +68,6 @@ def check(project=None, report=None, mode="draft"):
     gate = research_gate(cfg, data)
     complete = mode == "completed" or cfg["report_status"] == "complete" or cfg["declared_complete"]
     html_report = bool(report and (Path(report).suffix.lower() == ".html" or text.lstrip().lower().startswith("<!doctype html")))
-    if html_report:
-        from check_html_report import inspect_html
-        visual_review = {}
-        text, html_errors, html_warnings = inspect_html(report, cfg, data, require_current=complete, visual_review=visual_review)
-        errors.extend(html_errors)
-        warnings.extend(html_warnings)
     try:
         score = project_score(cfg, data)
         if cfg["published_score"] is not None:
@@ -90,9 +87,17 @@ def check(project=None, report=None, mode="draft"):
             warnings.append("目标为品牌但尚未以已核实关系查明经营主体；公司层结论须保持受限。")
         if brand["unverified_relations"]:
             warnings.append(f"品牌角色关系仍待核实：{brand['unverified_relations']}")
-    estimate_errors, estimate_warnings = project_estimates(project, cfg, data)
+    estimates, estimate_errors, estimate_warnings = load_estimates(project, cfg, data)
     errors.extend(estimate_errors)
     warnings.extend(estimate_warnings)
+    if html_report:
+        # 估算结果交给阅读稿校验，核对收入披露块与估算底稿的区间、置信度和主体范围一致。
+        visual_review, coverage = {}, {}
+        text, html_errors, html_warnings = inspect_html(report, cfg, data, require_current=complete, visual_review=visual_review,
+                                                         estimates=estimates, coverage=coverage)
+        errors.extend(html_errors)
+        warnings.extend(html_warnings)
+        revenue = coverage.get("revenue_disclosure")
     if complete:
         errors.extend(completion_errors(cfg, data))
         if not report:
@@ -199,6 +204,7 @@ def check(project=None, report=None, mode="draft"):
     return {"status": "invalid" if errors else "structure_passed", "errors": errors, "warnings": warnings,
             "research_gate": gate, "score": score, "manual_review": MANUAL_REVIEW,
             "brand_resolution": brand,
+            "revenue_disclosure": revenue,
             "source_execution": source_execution,
             "key_questions": [{k: q[k] for k in ("kq_id", "question", "status")} for q in cfg["key_questions"]],
             "visual_review": visual_review,

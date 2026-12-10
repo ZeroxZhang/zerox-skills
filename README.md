@@ -18,7 +18,7 @@
 | 技能 | 适合做什么 | 分组 |
 |---|---|---|
 | [`zerox-deep-research`](zerox-deep-research/) | 系统研究复杂开放问题；交付决策报告、可复用数据、原始材料与过程记录，关键结论可追溯到来源 | 报告能力 |
-| [`zerox-due-diligence`](zerox-due-diligence/) | 公司尽调与业务研究；优先阅读官网，解释公司沿革、团队与业务，必答财务、营销和竞争，交付图文并茂的离线 HTML 报告与独立证据底稿 | 独立技能 |
+| [`zerox-due-diligence`](zerox-due-diligence/) | 公司尽调与业务研究；优先阅读官网，解释公司沿革、团队与业务，必答财务、营销和竞争，必须披露年度收入（非上市公司按公开信息估算区间、中枢与置信度），交付图文并茂的离线 HTML 报告与独立证据底稿 | 独立技能 |
 | [`zerox-storyline`](zerox-storyline/) | 将文档、访谈、数据和旧 PPT 重构为 SCQA 主线、完整内容稿、PPT 故事板与逐页内容，保留信息卡片与覆盖审计 | 报告能力 |
 | [`zerox-thinkcell-charts`](zerox-thinkcell-charts/) | 表格/JSON 到可编辑 PPTX、PNG 和离线可改字 HTML；55 种单图、dashboard/facet 拼版、72 个示例、8 套主题，含经营对账页配方 | 报告能力 |
 | [`zerox-onepager`](zerox-onepager/) | 文本、Markdown、PDF 到单页信息图与海报，保留内容蓝图、IR 和可续改项目 | 独立技能 |
@@ -143,7 +143,7 @@ The reporting suite is being developed around **research and evidence → analys
 | Skill | What it does | Group |
 |---|---|---|
 | [`zerox-deep-research`](zerox-deep-research/) | Investigates complex, open-ended questions; delivers a decision report, reusable data, original materials and process records, with conclusions traceable to sources | Reporting capability |
-| [`zerox-due-diligence`](zerox-due-diligence/) | Researches companies, prioritizes official websites, explains history, teams, and business models, and requires finance, marketing, and competitor coverage; delivers visual offline HTML reports and separate evidence files | Independent skill |
+| [`zerox-due-diligence`](zerox-due-diligence/) | Researches companies, prioritizes official websites, explains history, teams, and business models, and requires finance, marketing, and competitor coverage; annual revenue must be disclosed, with public-information estimates (range, central anchor, and confidence) for private companies; delivers visual offline HTML reports and separate evidence files | Independent skill |
 | [`zerox-storyline`](zerox-storyline/) | Reconstructs documents, interviews, data and old slides into an SCQA narrative, manuscript, storyboard and slide-by-slide content, with information cards and coverage audits | Reporting capability |
 | [`zerox-thinkcell-charts`](zerox-thinkcell-charts/) | Turns tables/JSON into editable PPTX, PNG and offline text-editable HTML; 55 single-chart types, dashboard/facet layouts, 72 examples, 8 themes and operating-reconciliation recipes | Reporting capability |
 | [`zerox-onepager`](zerox-onepager/) | Turns text, Markdown and PDFs into one-page infographics and posters, preserving the content blueprint, IR and editable project | Independent skill |

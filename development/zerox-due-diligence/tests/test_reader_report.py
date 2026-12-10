@@ -100,7 +100,7 @@ class ReaderReportTests(unittest.TestCase):
             (self.project / f"{table}.csv").write_text(csv_text(table, rows), encoding="utf-8")
         self.cfg, self.data = read_project(self.project)
         self.content = {
-            "version": "1.2",
+            "version": "1.3",
             "title": "合成企业研究报告",
             "subtitle": "用于独立检验阅读稿结构",
             "language": "zh-CN",
@@ -126,11 +126,29 @@ class ReaderReportTests(unittest.TestCase):
                     self.explanation("financial_performance", "收入规模与利润质量", "仅有合成收入测试值，营收结构及利润率没有真实企业资料。"),
                     self.explanation("marketing", "营销与客户转化", "合成企业通过演示接触客户，转化效果只用于测试。"),
                     self.explanation("competition", "主要竞争对象", "测试企业与另一合成服务商面向相同的资料整理需求。"),
+                    self.revenue(),
                     self.history(),
                     self.business_flow(),
                 ],
             }],
         }
+
+    def revenue(self, **changes):
+        block = {
+            "type": "revenue",
+            "title": "合成企业年度收入披露",
+            "entity_id": self.cfg["target_id"],
+            "scope": "standalone",
+            "unit": "万元",
+            "currency": "CNY",
+            "basis_note": "合成测试口径：单体、自然年、不含税。",
+            "rows": [{"period": "2025", "kind": "actual", "value": 10, "evidence_ids": ["E-0001"],
+                      "note": "合成测试数值。"}],
+            "gap_id": None,
+            "note": "仅用于验证披露块的结构与渲染。",
+        }
+        block.update(changes)
+        return block
 
     def history(self):
         return {"type": "timeline", "title": "合成企业发展", "purpose": "company_history", "items": [
@@ -354,7 +372,7 @@ class ReaderReportTests(unittest.TestCase):
     def test_legacy_11_draft_remains_readable_but_cannot_build(self):
         content = copy.deepcopy(self.content)
         content["version"] = "1.1"
-        content["sections"][1]["blocks"] = [b for b in content["sections"][1]["blocks"] if b.get("topic") not in ("financial_performance", "marketing", "competition") and b["type"] != "timeline"]
+        content["sections"][1]["blocks"] = [b for b in content["sections"][1]["blocks"] if b.get("topic") not in ("financial_performance", "marketing", "competition") and b["type"] not in ("timeline", "revenue")]
         r = self.validate(content)
         self.assertEqual(r["reader_coverage"]["status"], "legacy_unchecked")
         output = self.project / "reports/report.html"
@@ -669,7 +687,7 @@ class ReaderReportTests(unittest.TestCase):
                     self.validate(content)
 
     def test_repeated_reserved_or_unsafe_section_ids_are_rejected(self):
-        for sid in ("overview", "sources", "chart-1", "topic-identity", "topic-custom", 'x" onclick="evil', "UPPER"):
+        for sid in ("overview", "sources", "chart-1", "topic-identity", "topic-custom", "revenue-disclosure", 'x" onclick="evil', "UPPER"):
             with self.subTest(sid=sid):
                 content = copy.deepcopy(self.content)
                 content["sections"][0]["id"] = sid
@@ -717,7 +735,7 @@ class ReaderReportTests(unittest.TestCase):
 
     def test_legacy_content_cannot_build_new_html_or_leave_partial_outputs(self):
         output = self.project / "reports/report.html"
-        with self.assertRaisesRegex(InputError, "新 HTML.*version=1.2"):
+        with self.assertRaisesRegex(InputError, "新 HTML.*version=1.3"):
             build(self.project, output, content=self.legacy_content())
         self.assertFalse(output.exists())
         self.assertFalse(output.with_name("report-audit.md").exists())
@@ -730,9 +748,9 @@ class ReaderReportTests(unittest.TestCase):
         self.assertEqual(errors, [])
         self.assertTrue(any("旧版 1.0" in warning for warning in warnings))
         _, errors, _ = inspect_html(output, self.cfg, self.data, require_current=True)
-        self.assertTrue(any("完成态报告必须使用 1.2" in error for error in errors))
+        self.assertTrue(any("完成态报告必须使用 1.3" in error for error in errors))
         completed = check(self.project, output, mode="completed")
-        self.assertTrue(any("完成态报告必须使用 1.2" in error for error in completed["errors"]))
+        self.assertTrue(any("完成态报告必须使用 1.3" in error for error in completed["errors"]))
 
     def test_existing_reader_or_audit_is_preflighted_without_overwrite(self):
         for suffix in ("report.html", "report-audit.md"):

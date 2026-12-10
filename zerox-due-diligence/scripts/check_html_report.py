@@ -6,7 +6,7 @@ from pathlib import Path
 
 from common import InputError
 from report_html import render
-from report_model import validate_content
+from report_model import CURRENT_VERSION, validate_content
 from visual_review import review_visuals
 
 
@@ -67,7 +67,7 @@ class ReportParser(HTMLParser):
         return "".join(self.visible)
 
 
-def inspect_html(path, cfg, data, require_current=False, visual_review=None):
+def inspect_html(path, cfg, data, require_current=False, visual_review=None, estimates=None, coverage=None):
     errors, warnings = [], []
     parser = ReportParser()
     document = Path(path).read_text(encoding="utf-8")
@@ -81,16 +81,20 @@ def inspect_html(path, cfg, data, require_current=False, visual_review=None):
         expected_project = {k: cfg[k] for k in ("target_id", "as_of_date", "purpose", "report_status")}
         if payload["project"] != expected_project:
             errors.append("HTML 主体、基准日、目的或报告状态与项目不一致，请重新生成")
-        result = validate_content(payload["content"], cfg, data)
+        result = validate_content(payload["content"], cfg, data, estimates)
+        if coverage is not None:
+            coverage.update(result["reader_coverage"])
         editorial_review = review_visuals(payload["content"])
         if visual_review is not None:
             visual_review.update(editorial_review)
-        if payload["content"]["version"] == "1.2":
+        if payload["content"]["version"] in ("1.2", "1.3"):
             warnings.extend(editorial_review["warnings"])
-        if payload["content"]["version"] == "1.2" and "media" not in payload:
-            raise InputError("1.2 HTML 缺少离线媒体快照")
-        if require_current and payload["content"]["version"] != "1.2":
-            errors.append("完成态报告必须使用 1.2 公司、财务、营销与竞争契约；旧稿需补齐内容后重新生成")
+        if payload["content"]["version"] in ("1.2", "1.3") and "media" not in payload:
+            raise InputError("1.2 及以上 HTML 缺少离线媒体快照")
+        if require_current and payload["content"]["version"] != CURRENT_VERSION:
+            errors.append(f"完成态报告必须使用 {CURRENT_VERSION} 年度收入披露契约；旧稿需补齐年度收入后重新生成")
+        elif require_current and result["reader_coverage"]["revenue_disclosure"]["status"] != "disclosed":
+            errors.append("完成态报告必须披露最近三个完整会计年度内的年度收入；未能取得或估算时保持 limited，不以缺口代替披露")
         warnings.extend(result["warnings"])
         for section in payload["content"]["sections"]:
             for block in section["blocks"]:
@@ -110,7 +114,7 @@ def inspect_html(path, cfg, data, require_current=False, visual_review=None):
             raise InputError("底稿需为同目录的 <主报告名>-audit.md")
         if not (Path(path).parent / audit).is_file():
             errors.append("独立核验底稿不存在，请随 HTML 一起交付")
-        expected, _ = render(payload["content"], cfg, data, audit, media=payload.get("media", {}))
+        expected, _ = render(payload["content"], cfg, data, audit, media=payload.get("media", {}), estimates=estimates)
         reference = ReportParser()
         reference.feed(expected)
         if parser.text.split() != reference.text.split() or parser.svg_signature != reference.svg_signature or parser.image_signature != reference.image_signature:

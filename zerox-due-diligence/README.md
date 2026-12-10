@@ -33,7 +33,7 @@
 
 在 GitHub 上，HTML 链接展示的是文件源码；下载或克隆仓库后，用浏览器打开即可阅读，无需启动服务。报告内置目录、图表和折叠证据附录，支持桌面、移动端阅读及浏览器打印为 PDF。
 
-示例中的公司、品牌、人物、资料与数字**全部虚构**，仅演示方法。它分别识别品牌、商标权利人、经营公司和控制方，用两种方法得到营收估算区间，并保留未能回答的利润与现金问题，因此状态为 `limited`。估算区间重叠不代表它成为真实财务数据。
+示例中的公司、品牌、人物、资料与数字**全部虚构**，仅演示方法。它分别识别品牌、商标权利人、经营公司和控制方，在年度收入披露块中给出两种方法得到的营收估算区间、中枢与置信度，并保留未能回答的利润与现金问题，因此状态为 `limited`。估算区间重叠不代表它成为真实财务数据。
 
 <a id="zh-capabilities"></a>
 ### 它能帮你研究什么
@@ -42,8 +42,9 @@
 | --- | --- |
 | **这个品牌背后究竟是谁？** | 从商标、官网归属、用户协议、收款方及产品资料追溯经营主体；区分商标权利人、授权方、代工方、经销方与控制集团，避免把品牌或集团数据当作目标公司数据。 |
 | **这家公司怎样经营和赚钱？** | 解释产品、客户、付款人、供应与交付、收入和成本，串起发展时间线与团队角色；分别回答营收规模、构成、毛利率和净利率，未知就说明原因及影响。 |
+| **非上市公司的年度收入是多少？** | 年度收入是必披露项。先穷尽债券文件、招股与挂牌材料、关联上市公司公告等披露渠道，仍不足时定口径、建收入驱动树，用三种以上独立方法估算，给出区间、中枢和置信度；披露块与估算底稿自动核对，独立方法不足时写明缺口。 |
 | **增长、品牌和竞争力有依据吗？** | 分析获客、转化、复购、价格与折扣、用户口碑及替代选择；比较管理层过去的承诺与后续结果，区分公司宣传、用户信号和经营实绩。 |
-| **关键数字没有披露怎么办？** | 用门店、渠道、人效、用户或产能等不同方法估算区间；核对输入证据与来源独立性，显式保留假设和方法冲突。缺少独立依据时保留缺口。 |
+| **其他关键数字没有披露怎么办？** | 用门店、渠道、人效、用户或产能等不同方法估算区间；核对输入证据与来源独立性，显式保留假设和方法冲突。缺少独立依据时保留缺口。 |
 | **结论经得起追问吗？** | 以 3–5 个关键问题组织研究，比较替代解释并寻找反证；分别记录原始来源、证据、声明及关联，同源转载不重复计算为独立佐证。 |
 | **最终能否让人读懂并复核？** | 用业务图、时间线、数据图和比较矩阵解释公司；正文呈现判断、引用和重要限制，完整台账、搜索与阅读记录进入独立底稿。 |
 
@@ -116,6 +117,13 @@ PY
 ```
 
 ```text
+使用 $zerox-due-diligence 研究非上市公司「公司法定名称 / 官网」。
+重点：最近三个完整会计年度的年度收入。
+先查有没有披露过的收入；没有披露时按公开信息估算，
+给出区间、中枢和置信度，并在报告中说明口径、方法和关键假设。
+```
+
+```text
 使用 $zerox-due-diligence 评估「公司名」能否成为我们的核心供应商。
 重点：交付与质量是否稳定、预付款风险、关键依赖和替代供应安排。
 按 Standard 深度研究，说明目前能判断什么、还需取得哪些材料。
@@ -172,7 +180,7 @@ python3 scripts/search_plan.py \
 <a id="zh-limits"></a>
 ### 能力边界
 
-- **有证据才下结论。** 实际、预测、估算和未知分别标注；估算区间来自输入假设与区间运算，不是统计置信区间，也不是审计后的财务数据。
+- **有证据才下结论。** 实际、预测、估算和未知分别标注；估算区间来自输入假设与区间运算，不是统计置信区间，也不是审计后的财务数据。年度收入的估算结果标为推断，不能用于计算利润率或估值；确实无法取得或估算时，报告如实说明并保持受限状态。
 - **脚本不替代研究。** 工具不自动联网搜索、购买资料或执行访谈，不自带付费数据库；资料访问取决于 Agent 环境及已有授权。来源能力登记只帮助选择候选入口，不表示这些入口已经接通或已经查过。
 - **检查通过不等于研究完成。** 自动检查覆盖结构、引用和部分一致性；原文含义、可比口径、因果解释与结论仍须实质复核。关键问题无法回答时保留受限状态，资料获取与阅读覆盖另行记录。
 - **图文必须有依据。** 使用真实企业图片时记录来源与使用范围；虚构示例不拿生成图片冒充真实素材。HTML 可离线阅读，PDF 通过浏览器打印生成，不提供原生 Word 导出。
@@ -183,11 +191,11 @@ python3 scripts/search_plan.py \
 | 文档 | 用途 |
 | --- | --- |
 | [技能入口](./SKILL.md) · [完整工作流](./references/workflow.md) | Agent 执行顺序、研究模块与质量要求。 |
-| [品牌追溯](./references/brand-to-company.md) · [区间估算](./references/estimation-triangulation.md) | 品牌与公司关系、估算依据及独立性规则。 |
+| [品牌追溯](./references/brand-to-company.md) · [营收估算](./references/revenue-estimation.md) · [区间估算](./references/estimation-triangulation.md) | 品牌与公司关系、非上市公司年度收入的估算方法，以及估算依据与独立性规则。 |
 | [来源策略](./references/sources/source-strategy.md) · [能力登记](./references/sources/source-capabilities.json) · [社交证据](./references/sources/social-evidence.md) | 按问题选择来源；登记不是已连接的数据库，社交平台也不是必查清单。 |
 | [CLI 说明](./scripts/README.md) | 初始化、台账、计算、构建与检查命令。 |
-| [报告设计](./references/report-design.md) · [视觉配方](./references/visual-examples.json) | 章节组织、图文选择与可改写的图表示例。 |
-| [台账契约](./schemas/data-contract.json) · [报告内容契约](./schemas/report-content.schema.json) | CSV / JSON 字段与约束；当前报告内容版本为 1.2。 |
+| [报告设计](./references/report-design.md) · [视觉配方](./references/visual-examples.json) | 章节组织、年度收入披露块、图文选择与可改写的图表示例。 |
+| [台账契约](./schemas/data-contract.json) · [报告内容契约](./schemas/report-content.schema.json) | CSV / JSON 字段与约束；当前报告内容版本为 1.3。 |
 | [完整示例](./examples/README.md) · [开发与回归测试](../development/zerox-due-diligence/README.md) | 示例复现、测试范围与运行方法；测试目录不随技能安装。 |
 
 ---
@@ -210,7 +218,7 @@ Use it simply to understand a business, or add a specific purpose: investment, a
 
 GitHub displays the HTML source. Download or clone the repository, then open the file in a browser; no server is needed. The report includes navigation, charts, and a collapsible evidence appendix. It supports desktop and mobile reading, plus browser printing to PDF.
 
-Every company, brand, person, source, and figure in this example is **fictional**. It separates the brand, trademark owner, operating company, and controlling entity, and estimates revenue using two methods. Profit and cash questions remain unanswered, so the report stays `limited`. Overlapping estimates do not turn assumptions into real financial results.
+Every company, brand, person, source, and figure in this example is **fictional**. It separates the brand, trademark owner, operating company, and controlling entity. Its annual revenue disclosure block presents a revenue range from two methods with a central anchor and confidence rating. Profit and cash questions remain unanswered, so the report stays `limited`. Overlapping estimates do not turn assumptions into real financial results.
 
 <a id="en-capabilities"></a>
 ### What you can investigate
@@ -219,8 +227,9 @@ Every company, brand, person, source, and figure in this example is **fictional*
 | --- | --- |
 | **Who is actually behind this brand?** | Trace trademarks, website ownership, user agreements, payment recipients, and product records to the operating entity. Distinguish trademark owners, licensors, manufacturers, distributors, and controlling groups without mixing brand, group, and company data. |
 | **How does this business operate and make money?** | Explain products, customers, payers, supply, delivery, revenue, and costs alongside company history and team roles. Address revenue scale, composition, gross margin, and net margin separately, including what is unknown and why it matters. |
+| **What is the annual revenue of a private company?** | Annual revenue must be disclosed. First exhaust disclosure channels such as bond documents, listing materials, and related listed-company filings. If still unavailable, define the basis, build a revenue driver tree, and estimate with three or more independent methods, reporting a range, central anchor, and confidence. The disclosure block is checked against the estimate workpaper; insufficient methods leave a stated gap. |
 | **What supports its growth, brand, and competitive position?** | Examine acquisition, conversion, retention, pricing, discounts, customer feedback, and alternatives. Compare past management commitments with subsequent results, keeping promotion, customer signals, and operating results distinct. |
-| **What if important figures are undisclosed?** | Estimate ranges through different methods, such as stores, channels, workforce, users, or capacity. Check input evidence and source independence, retain assumptions, and expose conflicting methods. Leave a gap when independent support is insufficient. |
+| **What if other important figures are undisclosed?** | Estimate ranges through different methods, such as stores, channels, workforce, users, or capacity. Check input evidence and source independence, retain assumptions, and expose conflicting methods. Leave a gap when independent support is insufficient. |
 | **Can the conclusions withstand scrutiny?** | Organize research around 3–5 key questions, compare alternative explanations, and seek counterevidence. Track original sources, evidence, claims, and links separately; republication of one source does not create independent corroboration. |
 | **Can a reader understand and verify the result?** | Explain the company with business diagrams, timelines, data charts, and comparison matrices. Keep conclusions, citations, and material limitations in the report; place full ledgers, search records, and reading notes in the audit file. |
 
@@ -296,6 +305,14 @@ with evidence.
 ```
 
 ```text
+Use $zerox-due-diligence to research the private company “legal name / website”.
+Focus: annual revenue for the last three complete fiscal years.
+Check first whether revenue has been disclosed anywhere. If not, estimate it
+from public information and report a range, central anchor, and confidence,
+explaining the basis, methods, and key assumptions in the report.
+```
+
+```text
 Use $zerox-due-diligence to assess “company name” as a core supplier.
 Focus on delivery and quality stability, prepayment risk, key dependencies,
 and alternative supply arrangements. Use Standard depth and explain what
@@ -353,7 +370,7 @@ Add `--target-type brand` for a brand target. Initialization creates unverified 
 <a id="en-limits"></a>
 ### Limits
 
-- **Conclusions require evidence.** Actuals, forecasts, estimates, and unknowns are labeled separately. Estimated ranges reflect input assumptions and interval arithmetic; they are neither statistical confidence intervals nor audited financial results.
+- **Conclusions require evidence.** Actuals, forecasts, estimates, and unknowns are labeled separately. Estimated ranges reflect input assumptions and interval arithmetic; they are neither statistical confidence intervals nor audited financial results. Revenue estimates are marked as inferences and are not used to calculate margins or valuation. When revenue truly cannot be obtained or estimated, the report says so and stays limited.
 - **Scripts do not replace research.** They do not automatically search the web, buy materials, or conduct interviews, and include no paid database access. Available materials depend on the agent's environment and granted permissions. The source capability registry only helps choose candidate entries; it does not mean those entries are connected or have been searched.
 - **Passing checks does not mean research is complete.** Automated checks cover structure, references, and some consistency rules. Source meaning, comparable definitions, causal explanations, and conclusions still need substantive review. Unanswerable key questions keep the report limited; material access and reading coverage are recorded separately.
 - **Visuals need support.** Real company images require source and usage records; fictional examples do not pass generated images off as real assets. HTML works offline, PDF comes from browser printing, and native Word export is not provided.
@@ -364,9 +381,9 @@ Add `--target-type brand` for a brand target. Initialization creates unverified 
 | Document | Purpose |
 | --- | --- |
 | [Skill entry](./SKILL.md) · [Full workflow](./references/workflow.md) | Agent execution order, research modules, and quality requirements. |
-| [Brand tracing](./references/brand-to-company.md) · [Range estimation](./references/estimation-triangulation.md) | Brand-to-company relationships, estimation support, and independence rules. |
+| [Brand tracing](./references/brand-to-company.md) · [Revenue estimation](./references/revenue-estimation.md) · [Range estimation](./references/estimation-triangulation.md) | Brand-to-company relationships, the method for estimating a private company's annual revenue, and estimation support and independence rules. |
 | [Source strategy](./references/sources/source-strategy.md) · [Capability registry](./references/sources/source-capabilities.json) · [Social evidence](./references/sources/social-evidence.md) | Choose sources from the question. The registry is not a connected database, and social platforms are not a mandatory checklist. |
 | [CLI guide](./scripts/README.md) | Initialization, ledgers, calculations, report building, and checking. |
-| [Report design](./references/report-design.md) · [Visual recipes](./references/visual-examples.json) | Chapter structure, visual choices, and adaptable chart examples. |
-| [Ledger contract](./schemas/data-contract.json) · [Report content contract](./schemas/report-content.schema.json) | CSV / JSON fields and constraints; current report content version: 1.2. |
+| [Report design](./references/report-design.md) · [Visual recipes](./references/visual-examples.json) | Chapter structure, the annual revenue disclosure block, visual choices, and adaptable chart examples. |
+| [Ledger contract](./schemas/data-contract.json) · [Report content contract](./schemas/report-content.schema.json) | CSV / JSON fields and constraints; current report content version: 1.3. |
 | [Complete example](./examples/README.md) · [Development and regression tests](../development/zerox-due-diligence/README.md) | Example reproduction, test coverage, and test commands. Tests are excluded from skill installation. |

@@ -11,7 +11,7 @@ import unittest
 ROOT = Path(os.environ.get("zerox_dd_root", Path(__file__).resolve().parents[3] / "zerox-due-diligence"))
 sys.path.insert(0, str(ROOT / "scripts"))
 from common import CONTRACT, InputError, dumps
-from triangulate import evaluate, triangulate, project_estimates
+from triangulate import evaluate, load_estimates, triangulate
 from build_audit_report import estimate_audit
 
 
@@ -194,9 +194,97 @@ class TriangulationTests(unittest.TestCase):
             directory = Path(tmp) / "estimates"
             directory.mkdir()
             (directory / "bad.json").write_text(dumps(spec), encoding="utf-8")
-            errors, _ = project_estimates(tmp, {}, data)
+            _, errors, _ = load_estimates(tmp, {}, data)
         self.assertEqual(len(errors), 1)
         self.assertIn("公式语法错误", errors[0])
+
+    def independent_method(self, number, low=1, base=1.5, high=2, model=None):
+        method = {"method_id": f"M{number}", "name": f"独立方法{number}", "formula": "x", "inputs": {
+            "x": {"low": low, "base": base, "high": high, "unit": "亿元", "basis": "evidence",
+                  "evidence_ids": [f"E-{number:04}"], "rationale": f"来源{number}提供上下限"}},
+            "limitations": "数据覆盖范围待人工核对"}
+        if model:
+            method["model"] = model
+        return method
+
+    def test_model_tag_is_validated_and_reported(self):
+        spec, data = fixture()
+        spec["methods"][0]["model"] = "bottom_up"
+        result = triangulate(spec, data=data)
+        self.assertEqual((result["methods"][0]["model"], result["methods"][0]["model_name"]), ("bottom_up", "自下而上"))
+        self.assertIsNone(result["methods"][1]["model"])
+        self.assertIn("bottom_up·自下而上", estimate_audit(result))
+        spec["methods"][0]["model"] = "gut_feeling"
+        with self.assertRaisesRegex(InputError, "M1.model"):
+            triangulate(spec, data=data)
+
+    def test_valuation_back_solve_never_counts_as_independent_validation(self):
+        spec, data = fixture()
+        spec["methods"].append(self.independent_method(3, low=0.2, base=0.5, high=1, model="valuation"))
+        data["source-register"].append({"source_id": "S-0005", "origin_group": "ORIGIN-5"})
+        data["evidence-ledger"].append({"evidence_id": "E-0005", "source_id": "S-0005", "attribute": "actual"})
+        spec["methods"][2]["inputs"]["x"]["evidence_ids"] = ["E-0005"]
+        spec["methods"][0]["model"] = spec["methods"][1]["model"] = "bottom_up"
+        result = triangulate(spec, data=data)
+        # 估值法区间（0.2–1）与另两种方法冲突；若计入交叉验证，结果会变为 divergent。
+        self.assertEqual(result["status"], "triangulated")
+        self.assertEqual(result["overlap"], {"low": 1, "high": 2})
+        self.assertEqual(result["independent_methods"], ["M1", "M2"])
+        self.assertEqual(result["methods"][2]["independent_of"], [])
+        self.assertTrue(result["methods"][2]["check_only"])
+        self.assertTrue(any("仅作参照的模型" in warning and "M3" in warning for warning in result["warnings"]))
+        spec["methods"] = spec["methods"][2:]
+        self.assertEqual(triangulate(spec, data=data)["status"], "insufficient")
+
+    def test_central_and_confidence_follow_method_count_anchor_and_agreement(self):
+        spec, data = fixture()
+        result = triangulate(spec, data=data)
+        # 两种独立方法、无披露锚点：区间一致也只能评为低。
+        self.assertEqual((result["status"], result["central"], result["confidence"]), ("triangulated", 1.5, "low"))
+        self.assertIn("中枢约1.5", result["presentation"]["note"])
+        self.assertIn("置信度低", result["presentation"]["note"])
+        self.assertIn("2种独立方法，无披露锚点", result["confidence_basis"])
+        spec["methods"].append(self.independent_method(3))
+        data["source-register"].append({"source_id": "S-0005", "origin_group": "ORIGIN-5"})
+        data["evidence-ledger"].append({"evidence_id": "E-0005", "source_id": "S-0005", "attribute": "actual"})
+        spec["methods"][2]["inputs"]["x"]["evidence_ids"] = ["E-0005"]
+        three = triangulate(spec, data=data)
+        self.assertEqual((three["confidence"], three["central"]), ("medium", 1.5))
+        spec["methods"][2]["model"] = "disclosure"
+        anchored = triangulate(spec, data=data)
+        self.assertEqual((anchored["confidence"], anchored["confidence_name"]), ("high", "高"))
+        self.assertIn("有披露锚点", anchored["confidence_basis"])
+        # 有锚点但方法中点偏差超过 15%：降为中；超过 30%：降为低。
+        spec["methods"][2]["inputs"]["x"].update(low=1, base=1.2, high=1.3)
+        self.assertEqual(triangulate(spec, data=data)["confidence"], "medium")
+        spec["methods"][2]["inputs"]["x"].update(low=1, base=1.01, high=1.02)
+        self.assertEqual(triangulate(spec, data=data)["confidence"], "low")
+        divergent = copy.deepcopy(spec)
+        divergent["methods"][2]["inputs"]["x"].update(low=3, base=3, high=4)
+        self.assertEqual(triangulate(divergent, data=data)["confidence"], "low")
+
+    def test_method_limit_is_ten_and_results_load_for_report(self):
+        spec, data = fixture()
+        for number in range(3, 11):
+            spec["methods"].append(self.independent_method(number))
+            data["source-register"].append({"source_id": f"S-{number:04}", "origin_group": f"ORIGIN-{number}"})
+            data["evidence-ledger"].append({"evidence_id": f"E-{number:04}", "source_id": f"S-{number:04}", "attribute": "actual"})
+            spec["methods"][-1]["inputs"]["x"]["evidence_ids"] = [f"E-{number:04}"]
+        result = triangulate(spec, data=data)
+        self.assertEqual(len(result["methods"]), 10)
+        with tempfile.TemporaryDirectory() as tmp:
+            (Path(tmp) / "estimates").mkdir()
+            (Path(tmp) / "estimates" / "EST-01.json").write_text(dumps(spec), encoding="utf-8")
+            results, errors, warnings = load_estimates(tmp, {}, data)
+            self.assertEqual(errors, [])
+            self.assertEqual(results["EST-01"]["confidence"], "medium")
+            self.assertTrue(any("EST-01" in warning for warning in warnings))
+            (Path(tmp) / "estimates" / "bad.json").write_text("{", encoding="utf-8")
+            _, errors, _ = load_estimates(tmp, {}, data)
+            self.assertEqual(len(errors), 1)
+        spec["methods"].append(self.independent_method(11))
+        with self.assertRaisesRegex(InputError, "1–10"):
+            triangulate(spec, data=data)
 
     def test_cli_invalid_formula_returns_standard_error(self):
         spec, _ = fixture()

@@ -10,7 +10,7 @@ python3 scripts/init_project.py --output /tmp/dd-example --target "待核验法�
 python3 scripts/init_project.py --output /tmp/dd-brand --target "品牌名" --target-type brand --purpose company_research
 ```
 
-初始化还会创建待编辑的 `report-content.json`（HTML 主报告内容模板，不代表已完成分析）和空的 `estimates/` 目录。`--target-type brand` 把目标登记为品牌：在以已核实的 `operator` 或 `brand_of` 关系查明经营主体之前，控制链与上市关系保持待核实，完成态检查也会拒绝；做法见[从品牌到公司](../references/brand-to-company.md)。
+初始化还会创建待编辑的 `report-content.json`（HTML 主报告内容模板，含年度收入披露块，不代表已完成分析）和空的 `estimates/` 目录。`--target-type brand` 把目标登记为品牌：在以已核实的 `operator` 或 `brand_of` 关系查明经营主体之前，控制链与上市关系保持待核实，完成态检查也会拒绝；做法见[从品牌到公司](../references/brand-to-company.md)。
 
 `--as-of YYYY-MM-DD` 可设置历史截止日；默认按 `--timezone Asia/Shanghai` 的执行当日。平台没有 IANA 时区数据时可显式选 `--timezone UTC` 并注明时区差异。`--listing-status listed --exchange 交易所 --security-code 代码` 只是输入信息，会预建研报需求，身份仍待核实。
 
@@ -34,7 +34,7 @@ python3 scripts/init_project.py --output /tmp/dd-brand --target "品牌名" --ta
 python3 scripts/search_plan.py --project /tmp/dd-example --output /tmp/dd-plan.json
 ```
 
-计划按优先级排列：未回答的关键问题、关键声明与开放缺口的核验、官网基础阅读（含网页存档）、品牌追溯（`brand_trace`，仅品牌目标）与品牌层信号（`brand_signal`）、管理层言行追踪（`guidance_tracking`，上市主体另含业绩说明会与互动平台），然后是按问题、主体和地域选择的来源能力任务，最后才是按模块、别名和语言展开的候选关键词、研报滚动时间窗与事件后检索。`deferred` 与 `not_applicable` 模块不生成候选关键词；没有问题信号的能力任务也同样跳过。所有任务都是 not_executed，不会写搜索日志；Agent 实际访问后另填 `search-log.csv`，发现新问题再更新计划。
+计划按优先级排列：未回答的关键问题、关键声明与开放缺口的核验、官网基础阅读（含网页存档）、品牌追溯（`brand_trace`，仅品牌目标）与品牌层信号（`brand_signal`）、管理层言行追踪（`guidance_tracking`，上市主体另含业绩说明会与互动平台）、年度收入披露挖掘与估算驱动数据（`revenue_disclosure`、`revenue_drivers`），然后是按问题、主体和地域选择的来源能力任务，最后才是按模块、别名和语言展开的候选关键词、研报滚动时间窗与事件后检索。`revenue_disclosure` 对应“先穷尽披露”的渠道清单，`revenue_drivers` 依赖它，对应估算模型的输入来源，方法见[非上市公司年度收入估算](../references/revenue-estimation.md)。`deferred` 与 `not_applicable` 模块不生成候选关键词；没有问题信号的能力任务也同样跳过。所有任务都是 not_executed，不会写搜索日志；Agent 实际访问后另填 `search-log.csv`，发现新问题再更新计划。
 
 `source_selection` 可选。缺省时按辖区和问题自动选择，并使用模板里的预算：发现 3、深化 2、社交 2、能力任务合计 8。`profile` 可指定 `domestic_consumer`、`overseas_product`、`b2b_tech`、`listed_company` 或 `controversy`；`social` 为 auto/on/off。`include_capability_ids` 会额外列入并保持未执行，`exclude_capability_ids` 会移除。放不下的来源出现在计划的 `deferred`，不是已检索。目录核验日期不是本次访问。旧项目没有该字段时，读取会补上默认值且不改写文件。校验登记本身：
 
@@ -52,13 +52,17 @@ cp templates/estimate-input.json /tmp/dd-example/estimates/EST-01-营收.json
 python3 scripts/triangulate.py --input /tmp/dd-example/estimates/EST-01-营收.json --project /tmp/dd-example
 ```
 
-每种方法写公式（只允许输入名、数字、括号和 `+ - * /`）、可选的 `unit_factor`（结果单位换算），以及每个输入的 low/base/high、单位、`basis`（evidence 或 assumption）、证据 ID 与理由。脚本按区间运算得出各方法的上下限，判断方法是否独立（不共用证据，也不共用来源同源组），输出：
+每种方法写公式（只允许输入名、数字、括号和 `+ - * /`）、可选的 `unit_factor`（结果单位换算）和 `model`（估算模型标签），以及每个输入的 low/base/high、单位、`basis`（evidence 或 assumption）、证据 ID 与理由。一个文件可写 1–10 种方法；估算营业收入的方法选择与行业适配见[非上市公司年度收入估算](../references/revenue-estimation.md)。脚本按区间运算得出各方法的上下限，判断方法是否独立（不共用证据，也不共用来源同源组），输出：
 
 - `status`：triangulated（已核对来源，至少两种独立方法且所有有证据方法无区间冲突）、divergent（存在有证据方法的区间冲突，不能取平均）或 insufficient（独立的有证据方法不足两种，或未提供项目核对来源）；
-- `overlap`、`envelope`、全部独立组合、冲突方法、各方法区间与完整输入依据；
+- `overlap`、`envelope`、`backed_envelope`、全部独立组合、冲突方法、各方法区间与完整输入依据；
+- `central`：独立方法重叠区间的中点，只作阅读锚点；方法分歧或独立方法不足时为空；
+- `confidence` 与 `confidence_basis`：高、中、低三级。高需要有披露锚定方法（`model=disclosure`）参与交叉验证、至少两种独立方法且方法中点最大偏差不超过 15%；中需要至少两种独立方法、偏差不超过 30%，并且有披露锚定或独立方法达到三种；其余为低；
 - `presentation`：证据与独立性足够时提供可放入 `report-content.json` 的 `range` 区间图（`kind=estimate`）；insufficient 时为空。
 
-退出码 0 表示得到可用的估算结果，1 表示 insufficient，2 表示输入错误。`--project` 用于核对证据存在、同源组和关联声明。声明须为【推断】、estimate、numeric，且主体/范围一致、输入证据均通过带 `bridge` 的声明关联保留；期间、单位与原文含义仍需人工核对。未提供项目只试算，不宣称交叉印证。`check_report.py` 会检查 `estimates/` 下的全部文件，`build_report.py` 把估算表写入底稿。方法与边界见[估算与三角验证](../references/estimation-triangulation.md)。
+`model` 取值为 `disclosure`、`top_down`、`bottom_up`、`supply`、`headcount`、`expense`、`valuation`、`value_chain`、`comparable`、`regression`。其中 `valuation`（估值反推）只作数量级参照：脚本照常计算并在底稿列出，但不计入交叉验证，避免估值与收入互相印证。
+
+退出码 0 表示得到可用的估算结果，1 表示 insufficient，2 表示输入错误。`--project` 用于核对证据存在、同源组和关联声明。声明须为【推断】、estimate、numeric，且主体/范围一致、输入证据均通过带 `bridge` 的声明关联保留；期间、单位与原文含义仍需人工核对。未提供项目只试算，不宣称交叉印证。`check_report.py` 会检查 `estimates/` 下的全部文件，`build_report.py` 把估算汇总表、各方法的输入与依据写入底稿。方法与边界见[估算与三角验证](../references/estimation-triangulation.md)。
 
 ## 台账维护
 
@@ -148,7 +152,7 @@ python3 scripts/scoring.py --project /tmp/dd-example --output /tmp/dd-score.json
 
 ## HTML 主报告与独立底稿
 
-模块分析放在工作区 `modules/01-名称.md` 至 `18-名称.md`；同一编号只保留一个本次版本。主报告需要独立编辑：按[报告设计](../references/report-design.md)从模块和已核验台账中提炼读者问题、结论与图表，填入工作区 `report-content.json`（`version: "1.2"`）。
+模块分析放在工作区 `modules/01-名称.md` 至 `18-名称.md`；同一编号只保留一个本次版本。主报告需要独立编辑：按[报告设计](../references/report-design.md)从模块和已核验台账中提炼读者问题、结论与图表，填入工作区 `report-content.json`（`version: "1.3"`）。其中 `type=revenue` 的年度收入披露块为必填：放在 `financial_performance` 解释所在的章节，逐个会计年度写出披露实数、企业自述或估算区间；估算行的区间、中枢和置信度须与 `triangulate.py` 的结果一致，构建与检查时会自动核对。最近三个完整会计年度都没有数据时，`gap_id` 关联开放缺口并在 `note` 说明原因、影响与补证路径。字段见[内容契约](../schemas/report-content.schema.json)。
 
 内容规则只在两处定义，本文件不再重复：
 
@@ -176,11 +180,11 @@ python3 scripts/check_report.py \
 
 构建生成离线 HTML（内联样式与图表）和同目录 `report-audit.md`；后者保留完整模块、关键问题、研究状态、估算底稿、台账及后续请求。默认拒绝覆盖，`--overwrite` 才替换两份输出。生成不会自动升级配置完成状态；未编辑的模板不能生成主报告。单文件 HTML 中仍可能包含项目材料，分享范围由用户授权决定。
 
-检查输出区分 `errors`、`warnings`、`manual_review`，并附 `visual_review`、`brand_resolution`（品牌目标）与 `key_questions` 状态。检查同时校验工作区 `estimates/` 下的全部估算文件。完成态的额外要求见[质量门槛](../references/quality-gates.md)。
+检查输出区分 `errors`、`warnings`、`manual_review`，并附 `visual_review`、`brand_resolution`（品牌目标）、`revenue_disclosure`（年度收入披露的状态、主体、口径与最近披露年度）与 `key_questions` 状态。检查同时校验工作区 `estimates/` 下的全部估算文件。完成态另要求年度收入已披露；未能披露时保持 `limited`，详见[质量门槛](../references/quality-gates.md)。
 
 ### 旧 HTML 内容迁移
 
-`check_report.py --mode draft` 可读取历史 1.0/1.1 HTML，并提示它未通过新版要求；`--mode completed` 拒绝旧版。`build_report.py` 只接受 1.2 内容。迁移时按新版模板补齐 11 个解释主题、业务图、公司时间线（或契约允许的真实未知说明），按证据补充人物、图片及比较矩阵，保留原有证据及适用分析，再把 `version` 改为 `"1.2"`；只改版本号不算迁移。
+`check_report.py --mode draft` 可读取历史 1.0/1.1/1.2 HTML，并提示它未通过新版要求；`--mode completed` 拒绝旧版。`build_report.py` 只接受 1.3 内容。迁移时按新版模板补齐 11 个解释主题、业务图、公司时间线（或契约允许的真实未知说明）、年度收入披露块，按证据补充人物、图片及比较矩阵，保留原有证据及适用分析，再把 `version` 改为 `"1.3"`；只改版本号不算迁移。1.2 稿已有除年度收入披露块以外的全部内容。
 
 ### 兼容旧 Markdown 底稿
 

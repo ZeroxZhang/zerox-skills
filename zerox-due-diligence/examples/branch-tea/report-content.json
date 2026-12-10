@@ -1,5 +1,5 @@
 {
-  "version": "1.2",
+  "version": "1.3",
   "title": "枝间茶铺：从品牌追到经营公司｜虚构示范",
   "subtitle": "示范品牌追溯、受约束估算与保留关键未知的完整阅读报告",
   "language": "zh-CN",
@@ -390,6 +390,33 @@
       "id": "financial",
       "title": "收入只给可复算区间，利润和现金继续保留未知",
       "blocks": [
+        {
+          "type": "revenue",
+          "title": "枝间零售2025年营业收入：只能给出估算区间",
+          "entity_id": "ENT-0002",
+          "scope": "standalone",
+          "unit": "万元",
+          "currency": "CNY",
+          "basis_note": "口径：枝间零售有限公司单体、2025自然年、不含税的营业收入估算；品牌管理公司和集团不在此口径内。",
+          "rows": [
+            {
+              "period": "2025",
+              "kind": "estimate",
+              "low": 1800,
+              "high": 2200,
+              "central": 2000,
+              "confidence": "low",
+              "estimate_id": "EST-01",
+              "evidence_ids": [
+                "E-0005",
+                "E-0006"
+              ],
+              "note": "门店及线上渠道法与人员规模法的重叠区间；两条路径均为教学情景假设，不是披露数据。"
+            }
+          ],
+          "gap_id": null,
+          "note": "置信度为低：只有两条独立路径，且没有可用的披露锚点。区间不是统计置信区间，中枢只是区间中点；取得流水或财报后应以实际数替换。"
+        },
         {
           "type": "chart",
           "chart_type": "range",
