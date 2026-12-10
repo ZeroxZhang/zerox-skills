@@ -7,7 +7,7 @@ ANALYTICAL_BLOCKS = {"chart", "diagram", "process", "timeline", "matrix"}
 PROSE_BLOCKS = {"explanation", "text", "bullets", "callout"}
 COUNT_KEYS = (
     "quantitative_charts", "data_points", "known_data_points", "numeric_values",
-    "metric_blocks", "metric_items", "diagram_blocks", "process_blocks",
+    "metric_blocks", "metric_items", "revenue_blocks", "diagram_blocks", "process_blocks",
     "timeline_blocks", "matrix_blocks", "images", "people_blocks",
     "people_profiles", "tables", "explanations", "text_blocks",
 )
@@ -131,6 +131,9 @@ def review_visuals(content):
             elif kind == "metrics":
                 counts["metric_blocks"] += 1
                 counts["metric_items"] += len(block.get("items", []))
+            elif kind == "revenue":
+                # 年度收入披露块自带金额表，有数据行时承担营收规模的数字呈现，但不计入定量图。
+                counts["revenue_blocks"] += int(bool(block.get("rows")))
             elif kind in {"diagram", "process", "timeline", "matrix"}:
                 counts[kind + "_blocks"] += 1
             elif kind == "image":
@@ -163,7 +166,7 @@ def review_visuals(content):
             )
         missing_topic_visual = False
         for topic, label, appropriate in (
-            ("financial_performance", "财务表现", ("quantitative_charts", "matrix_blocks")),
+            ("financial_performance", "财务表现", ("quantitative_charts", "matrix_blocks", "revenue_blocks")),
             ("marketing", "营销", ("quantitative_charts", "diagram_blocks", "process_blocks", "timeline_blocks", "matrix_blocks")),
             ("competition", "竞争", ("quantitative_charts", "diagram_blocks", "matrix_blocks")),
         ):
@@ -225,7 +228,7 @@ def review_visuals(content):
             "counting_note": (
                 "data_points按图的points项目计；区间的一对端点算一项，堆叠的一组算一项。"
                 "known_data_points含至少一个有限数值；numeric_values按标量计，区间两端各计一个、堆叠各段各计一个。"
-                "指标卡、图片、人物及结构图单独统计，不计入定量图或图中数值。"
+                "指标卡、年度收入披露块、图片、人物及结构图单独统计，不计入定量图或图中数值。"
             ),
         },
         "findings": global_findings,

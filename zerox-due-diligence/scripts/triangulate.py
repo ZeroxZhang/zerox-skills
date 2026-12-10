@@ -11,9 +11,20 @@ from common import CONTRACT, InputError, cli, emit, fail, finite as common_finit
 
 TOP_FIELDS = {"estimate_id", "metric", "entity_id", "scope", "period", "unit", "purpose", "claim_id", "methods"}
 METHOD_FIELDS = {"method_id", "name", "formula", "inputs", "limitations"}
+METHOD_OPTIONAL = {"unit_factor", "model"}
 INPUT_FIELDS = {"low", "base", "high", "unit", "basis", "evidence_ids", "rationale"}
 STATUS_NAMES = {"triangulated": "多方法交叉印证", "divergent": "方法结果分歧", "insufficient": "独立方法不足"}
 MEANING = "估算是本项目的推断，不是披露数据；区间来自输入上下限的组合，不是统计置信区间。"
+# 估算模型标签，方法见 references/revenue-estimation.md；用于排除弱模型和评定置信度，不改变区间计算。
+MODELS = {
+    "disclosure": "披露锚定", "top_down": "自上而下", "bottom_up": "自下而上", "supply": "供给侧/产能",
+    "headcount": "人员倒推", "expense": "费用倒推", "valuation": "估值反推", "value_chain": "价值链/上下游",
+    "comparable": "可比对标", "regression": "统计回归",
+}
+# 估值含成长性溢价与市场情绪，用它反推收入是循环论证：只留作数量级参照，不参与交叉验证。
+CHECK_ONLY_MODELS = {"valuation"}
+CONFIDENCE_NAMES = {"high": "高", "medium": "中", "low": "低"}
+CENTRAL_MEANING = "中枢是独立方法重叠区间的中点，仅作阅读锚点，不是点估计或期望值。"
 
 
 def finite(value, label="数值"):
@@ -37,6 +48,12 @@ def significant(value, digits=3):
     if value == 0:
         return 0.0
     return round(value, digits - 1 - math.floor(math.log10(abs(value))))
+
+
+def display(value):
+    """数值用于文字时去掉无意义的小数位，不加千分位以外的精度。"""
+    value = finite(value, "估算结果")
+    return f"{value:,.4f}".rstrip("0").rstrip(".") if value % 1 else f"{value:,.0f}"
 
 
 def interval(op, left, right):
@@ -112,6 +129,30 @@ def check_input(name, item, label):
     return values
 
 
+def rate_confidence(backed, groups, status):
+    """按独立方法数量、一致性和披露锚点评定置信度；规则见 references/revenue-estimation.md。"""
+    if status != "triangulated":
+        return "low", "尚未形成独立方法的交叉印证，只能评为低。"
+    size = max(len(g["method_ids"]) for g in groups)
+    spreads = []
+    for group in groups:
+        if len(group["method_ids"]) != size:
+            continue
+        centers = [(m["low"] + m["high"]) / 2 for m in backed if m["method_id"] in group["method_ids"]]
+        mean = sum(centers) / len(centers)
+        spreads.append((max(centers) - min(centers)) / abs(mean) if mean else math.inf)
+    spread = max(spreads)
+    independent_ids = {mid for g in groups for mid in g["method_ids"]}
+    anchor = any(m["model"] == "disclosure" and m["method_id"] in independent_ids for m in backed)
+    basis = f"{size}种独立方法，{'有' if anchor else '无'}披露锚点，" + (
+        "方法中点偏差无法计算" if math.isinf(spread) else f"方法中点最大偏差{spread:.0%}")
+    if size >= 2 and anchor and spread <= 0.15:
+        return "high", basis
+    if size >= 2 and spread <= 0.30 and (size >= 3 or anchor):
+        return "medium", basis
+    return "low", basis
+
+
 def triangulate(spec, cfg=None, data=None):
     warnings = []
     if not isinstance(spec, dict) or set(spec) != TOP_FIELDS:
@@ -127,8 +168,8 @@ def triangulate(spec, cfg=None, data=None):
     if spec["claim_id"] is not None and not (isinstance(spec["claim_id"], str) and re.fullmatch(r"C-[0-9]{4,}", spec["claim_id"])):
         fail("claim_id 需为声明 ID 或 null")
     methods = spec["methods"]
-    if not isinstance(methods, list) or not 1 <= len(methods) <= 6:
-        fail("methods 需为 1–6 种方法")
+    if not isinstance(methods, list) or not 1 <= len(methods) <= 10:
+        fail("methods 需为 1–10 种方法")
     idx = indices(data) if data else None
     if idx:
         if spec["entity_id"] not in idx["entity-map"]:
@@ -139,12 +180,15 @@ def triangulate(spec, cfg=None, data=None):
         warnings.append("未提供 --project：只能试算区间，无法核对证据存在和来源独立性，状态保持 insufficient，不能直接进入报告。")
     results, seen = [], set()
     for method in methods:
-        if not isinstance(method, dict) or not METHOD_FIELDS <= set(method) <= METHOD_FIELDS | {"unit_factor"}:
-            fail(f"方法需 {sorted(METHOD_FIELDS)}，可选 unit_factor")
+        if not isinstance(method, dict) or not METHOD_FIELDS <= set(method) <= METHOD_FIELDS | METHOD_OPTIONAL:
+            fail(f"方法需 {sorted(METHOD_FIELDS)}，可选 {sorted(METHOD_OPTIONAL)}")
         mid = method["method_id"]
         if not isinstance(mid, str) or not re.fullmatch(r"M[0-9]+", mid) or mid in seen:
             fail(f"method_id 非法或重复：{mid!r}")
         seen.add(mid)
+        model = method.get("model")
+        if model is not None and model not in MODELS:
+            fail(f"{mid}.model 需为 {'/'.join(MODELS)} 或省略")
         for key in ("name", "formula", "limitations"):
             text(method[key], f"{mid}.{key}")
         factor = finite(method.get("unit_factor", 1), f"{mid}.unit_factor")
@@ -184,19 +228,26 @@ def triangulate(spec, cfg=None, data=None):
         backed = len(assumptions) < len(ranges)
         if not backed:
             warnings.append(f"{mid} 的输入全部是假设，不能作为三角验证的一条独立方法。")
-        results.append({"method_id": mid, "name": method["name"], "formula": method["formula"],
+        results.append({"method_id": mid, "name": method["name"], "model": model,
+                        "model_name": MODELS[model] if model else None, "formula": method["formula"],
                         "unit_factor": factor, "inputs": copy.deepcopy(method["inputs"]),
                         "low": finite(low * factor, f"{mid} 换算结果"), "base": finite(base * factor, f"{mid} 换算结果"),
                         "high": finite(high * factor, f"{mid} 换算结果"), "evidence_ids": sorted(evidence_ids),
                         "origin_groups": sorted(groups), "assumption_inputs": assumptions,
-                        "evidence_backed": backed, "limitations": method["limitations"]})
+                        "evidence_backed": backed, "check_only": model in CHECK_ONLY_MODELS,
+                        "limitations": method["limitations"]})
 
     def independent(a, b):
         return (idx is not None and not set(a["evidence_ids"]) & set(b["evidence_ids"])
                 and not set(a["origin_groups"]) & set(b["origin_groups"]))
 
     results.sort(key=lambda m: m["method_id"])
-    backed = [m for m in results if m["evidence_backed"]]
+    # 仅作参照的模型即使有证据也不参与交叉验证，避免估值与收入互相印证。
+    backed = [m for m in results if m["evidence_backed"] and not m["check_only"]]
+    for method in results:
+        if method["check_only"]:
+            warnings.append(f"{method['method_id']} 属于仅作参照的模型（{method['model_name']}）：结果只用于判断数量级，"
+                            "不计入交叉验证，也不得与估值互相印证。")
     # 保留所有极大独立组，不挑第一个组合；相关方法不能重复收窄区间。
     groups = []
     for size in range(2, len(backed) + 1):
@@ -210,8 +261,8 @@ def triangulate(spec, cfg=None, data=None):
     conflicts = [[a["method_id"], b["method_id"]] for a, b in itertools.combinations(backed, 2)
                  if max(a["low"], b["low"]) > min(a["high"], b["high"])]
     for method in results:
-        method["independent_of"] = [m["method_id"] for m in results
-                                    if m is not method and m["evidence_backed"] and method["evidence_backed"] and independent(method, m)]
+        method["independent_of"] = ([m["method_id"] for m in backed if m is not method and independent(method, m)]
+                                   if method in backed else [])
     overlap = None
     if groups:
         status = "divergent" if conflicts else "triangulated"
@@ -222,12 +273,15 @@ def triangulate(spec, cfg=None, data=None):
     else:
         status = "insufficient"
     envelope = {"low": min(m["low"] for m in results), "high": max(m["high"] for m in results)}
+    backed_envelope = ({"low": min(m["low"] for m in backed), "high": max(m["high"] for m in backed)} if backed else None)
     if envelope["low"] > 0 and envelope["high"] / envelope["low"] > 3:
         warnings.append("各方法区间上下限相差超过3倍，结论区分力有限；考虑补充证据收窄关键输入。")
     if status == "divergent":
         warnings.append(f"有证据方法的区间存在分歧 {conflicts}：不能选取一致的组合掩盖冲突，也不能取平均；正文分别列出并解释分歧。")
     if status == "insufficient":
         warnings.append("没有两种互相独立且有证据支撑的方法：不能作为三角验证结果呈现，补充证据或登记缺口。")
+    central = significant((overlap["low"] + overlap["high"]) / 2) if overlap else None
+    confidence, confidence_basis = rate_confidence(backed, groups, status)
     if idx and spec["claim_id"]:
         claim = idx["claim-register"].get(spec["claim_id"])
         if not claim:
@@ -266,22 +320,26 @@ def triangulate(spec, cfg=None, data=None):
             "title": f'{spec["metric"]}估算区间：{STATUS_NAMES[status]}',
             "unit": spec["unit"], "period": spec["period"], "entity_id": spec["entity_id"], "kind": "estimate",
             "evidence_ids": list(dict.fromkeys(e for point in points for e in point["evidence_ids"])),
-            "note": f"本项目估算，不是披露数据。{formulas}。区间由输入上下限组合得出，不是统计置信区间；主要假设见底稿 {spec['estimate_id']}。",
+            "note": f"本项目估算，不是披露数据。{formulas}。区间由输入上下限组合得出，不是统计置信区间；"
+                    + (f"中枢约{display(central)}为独立方法重叠区间的中点，仅作阅读锚点；" if central is not None else "")
+                    + f"置信度{CONFIDENCE_NAMES[confidence]}（{confidence_basis}）。主要假设见底稿 {spec['estimate_id']}。",
             "points": points,
         }
     return {"estimate_id": spec["estimate_id"], "metric": spec["metric"], "entity_id": spec["entity_id"],
             "scope": spec["scope"], "period": spec["period"], "unit": spec["unit"], "purpose": spec["purpose"], "claim_id": spec["claim_id"],
             "status": status, "status_name": STATUS_NAMES[status],
             "independent_methods": independent_ids, "independent_groups": groups,
-            "conflicting_methods": conflicts, "overlap": overlap, "envelope": envelope,
+            "conflicting_methods": conflicts, "overlap": overlap, "envelope": envelope, "backed_envelope": backed_envelope,
+            "central": central, "central_meaning": CENTRAL_MEANING,
+            "confidence": confidence, "confidence_name": CONFIDENCE_NAMES[confidence], "confidence_basis": confidence_basis,
             "methods": results, "label": "【推断】", "attribute": "estimate",
             "presentation": presentation,
             "warnings": sorted(warnings), "meaning": MEANING}
 
 
-def project_estimates(project, cfg, data):
-    """检查工作区 estimates/ 下的全部估算文件，供 check_report 汇总。"""
-    errors, warnings, seen = [], [], set()
+def load_estimates(project, cfg, data):
+    """计算工作区 estimates/ 下的全部估算；结果供报告披露块核对，错误与提示供 check_report 汇总。"""
+    results, errors, warnings, seen = {}, [], [], set()
     for path in sorted((Path(project) / "estimates").glob("*.json")):
         try:
             result = triangulate(load_json(path), cfg, data)
@@ -291,8 +349,9 @@ def project_estimates(project, cfg, data):
         if result["estimate_id"] in seen:
             errors.append(f"估算 ID 重复：{result['estimate_id']}")
         seen.add(result["estimate_id"])
+        results[result["estimate_id"]] = result
         warnings.extend(f"估算 {result['estimate_id']}：{w}" for w in result["warnings"])
-    return errors, warnings
+    return results, errors, warnings
 
 
 def main():

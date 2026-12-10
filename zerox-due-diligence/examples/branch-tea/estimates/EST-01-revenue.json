@@ -11,6 +11,7 @@
     {
       "method_id": "M1",
       "name": "门店及线上渠道法",
+      "model": "bottom_up",
       "formula": "stores * revenue_per_store + online_revenue",
       "unit_factor": 1,
       "inputs": {
@@ -49,6 +50,7 @@
     {
       "method_id": "M2",
       "name": "人员规模法",
+      "model": "headcount",
       "formula": "employees * revenue_per_employee",
       "unit_factor": 1,
       "inputs": {

@@ -278,6 +278,23 @@ class ResearchWorkflowTests(unittest.TestCase):
         self.assertFalse(any(t["task_type"] in ("brand_trace", "brand_resolution") for t in tasks))
         self.assertTrue(any(t["task_type"] == "guidance_tracking" for t in tasks))
 
+    def test_plan_puts_revenue_disclosure_before_drivers_and_generic_keywords(self):
+        result = plan(self.cfg, self.data)
+        tasks = result["tasks"]
+        disclosure = next(t for t in tasks if t["task_type"] == "revenue_disclosure")
+        drivers = next(t for t in tasks if t["task_type"] == "revenue_drivers")
+        self.assertEqual(disclosure["status"], "not_executed")
+        self.assertEqual(disclosure["depends_on"], ["brand:ENT-0001:resolution"])
+        self.assertEqual(drivers["depends_on"], ["revenue:ENT-0001:disclosure"])
+        self.assertLess(tasks.index(disclosure), tasks.index(drivers))
+        self.assertLess(tasks.index(drivers), next(i for i, t in enumerate(tasks) if t["task_type"] == "keyword_candidate"))
+        self.assertLess(tasks.index(next(t for t in tasks if t["task_type"] == "key_question" or t["task_type"] == "guidance_tracking")), tasks.index(disclosure))
+        self.assertIn("references/revenue-estimation.md", result["estimation_note"])
+        self.cfg["target_id"] = "ENT-0002"
+        company = plan(self.cfg, self.data)["tasks"]
+        self.assertEqual(next(t for t in company if t["task_type"] == "revenue_disclosure")["depends_on"], [])
+        self.assertEqual([t for t in plan(self.cfg, self.data)["tasks"] if t.get("entity_id") == "ENT-0003" and t["task_type"].startswith("revenue")], [])
+
     def undated_source(self, **changes):
         raw = {**self.data["source-register"][0], "published_date": None,
                "grade_reason": "页面未载明发布日期；仅证明访问当日可读，不能推定此前已发布。"}

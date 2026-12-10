@@ -10,7 +10,8 @@
   "methods": [
     {
       "method_id": "M1",
-      "name": "{{待填写：方法名，如门店法}}",
+      "name": "{{待填写：方法名，如门店法；model 为估算模型标签，取值见 references/revenue-estimation.md：disclosure、top_down、bottom_up、supply、headcount、expense、valuation、value_chain、comparable、regression；估值反推只作参照，不计入交叉验证}}",
+      "model": "bottom_up",
       "formula": "stores * revenue_per_store",
       "unit_factor": 0.0001,
       "inputs": {
@@ -39,7 +40,8 @@
     },
     {
       "method_id": "M2",
-      "name": "{{待填写：另一种独立方法，如人效法}}",
+      "name": "{{待填写：另一种独立方法，如人效法；非上市公司营收估算以三种以上独立方法为目标}}",
+      "model": "headcount",
       "formula": "employees * revenue_per_employee",
       "unit_factor": 0.0001,
       "inputs": {

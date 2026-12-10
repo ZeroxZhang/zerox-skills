@@ -730,3 +730,54 @@ footer p:last-child { margin-bottom: 0; }
   .chart-plot > svg { min-width: 0; }
   .relationship-diagram { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
+
+/* 年度收入披露是必答的数据面板：沿用图表的阅读单元，但不计入定量图。 */
+.revenue-disclosure {
+  margin: 30px 0;
+  padding: 26px 28px 12px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: white;
+  box-shadow: 0 2px 5px rgba(29, 29, 31, .025);
+}
+.revenue-disclosure figcaption { margin-bottom: 16px; }
+.revenue-disclosure figcaption h3 { margin: 0 0 6px; font-size: 18px; font-weight: 650; line-height: 1.55; }
+.revenue-disclosure .table-wrap { margin: 0; }
+.revenue-table { min-width: 560px; }
+.revenue-table th { white-space: nowrap; }
+.revenue-table th[scope="row"] { width: 92px; background: transparent; color: var(--text); font-size: 15px; font-weight: 650; }
+.revenue-amount { color: var(--text); font-size: 17px; font-weight: 650; }
+.revenue-figure { white-space: nowrap; }
+.revenue-amount > span { margin-left: 5px; color: var(--muted); font-size: 12px; font-weight: 450; }
+.revenue-amount small { display: block; color: var(--secondary); font-size: 12px; font-weight: 450; line-height: 1.5; }
+.revenue-tag { white-space: nowrap; font-weight: 600; }
+.revenue-table small { color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+.revenue-table .revenue-unavailable td { color: var(--text); font-size: 15px; }
+@media screen and (max-width: 767px) {
+  .revenue-disclosure { padding: 20px 15px 8px; border-radius: 16px; }
+  /* 窄屏改为逐行标签式排列，金额、属性与置信度无需横向滚动即可读到。 */
+  .revenue-disclosure .table-wrap { overflow: visible; }
+  /* 覆盖窄屏通用的 460px 表格最小宽度，避免表格撑出面板。 */
+  .revenue-disclosure .table-wrap > table { min-width: 0; }
+  .revenue-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .revenue-table tbody tr { display: block; padding: 10px 0; border-bottom: 1px solid var(--line); }
+  .revenue-table tbody tr:last-child { border-bottom: 0; }
+  .revenue-table th[scope="row"], .revenue-table td { display: flex; justify-content: space-between; gap: 14px; padding: 5px 0; border-bottom: 0; }
+  .revenue-table th[scope="row"] { display: block; width: auto; padding: 0 0 6px; font-size: 16px; }
+  .revenue-table td::before { content: attr(data-label); flex-shrink: 0; color: var(--muted); font-size: 12px; font-weight: 600; }
+  .revenue-table td > div { margin-left: auto; text-align: right; }
+  .revenue-figure { white-space: normal; }
+}
+@media print {
+  .revenue-disclosure {
+    padding: 14px;
+    margin: 20px 0;
+    border-radius: 12px;
+    box-shadow: none;
+    break-inside: avoid;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+  .revenue-disclosure figcaption h3, .revenue-amount { font-size: 11pt; }
+  .revenue-table { min-width: 0; }
+}

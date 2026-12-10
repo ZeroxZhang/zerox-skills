@@ -8,7 +8,7 @@ import textwrap
 from urllib.parse import urlsplit
 
 from common import ROOT, CONTRACT, research_gate
-from report_model import BASIS, KINDS, validate_content
+from report_model import BASIS, KINDS, REVENUE_CONFIDENCE, REVENUE_KINDS, validate_content
 from report_media import validate_media
 from report_charts import FLOWS, chart_rows, svg_diagram, svg_extended_chart
 
@@ -140,8 +140,8 @@ def svg_chart(block, chart_id):
     return f'<svg viewBox="0 0 {width} {height}" role="img" aria-labelledby="{chart_id}-title {chart_id}-desc">{title}{desc}{"".join(shapes)}</svg>'
 
 
-def render(content, cfg, data, audit_name, media=None):
-    result = validate_content(content, cfg, data)
+def render(content, cfg, data, audit_name, media=None, estimates=None):
+    result = validate_content(content, cfg, data, estimates)
     media = validate_media(content, {} if media is None else media)
     entities = {r["entity_id"]: r["legal_name"] for r in data["entity-map"]}
     entities["industry"] = "行业口径"
@@ -233,6 +233,35 @@ def render(content, cfg, data, audit_name, media=None):
             relation_list = "".join(f'<li id="{did}-edge-note-{index}"><span class="diagram-edge-number">{index:02d}</span><div><strong>{rich(nodes[edge["source"]]["label"])} → {rich(nodes[edge["target"]]["label"])}</strong><p>{rich(edge["label"])} <small>· {FLOWS[edge["flow"]][0]} · {BASIS[edge["basis"]]}</small> {citations(edge["evidence_ids"])}</p></div></li>' for index,edge in enumerate(block["edges"],1))
             meta = f'{block["period"]} · {entities[block["entity_id"]]}'
             return f'<figure class="relationship-diagram" id="{did}"><figcaption><span class="figure-number">关系图 {diagram_number:02d}</span><h3>{rich(block["title"])}</h3><p class="chart-meta">{esc(meta)}</p></figcaption><div class="diagram-plot" tabindex="0" role="region" aria-label="关系图，可横向滚动">{svg_diagram(block,did)}</div><ol class="diagram-edge-list">{relation_list}</ol><p class="chart-note">{rich(block["note"])}</p><p class="chart-note">编号对应关系清单；线条等粗，不表示数量。分析示意和待核实关系以虚线显示。</p><details class="diagram-details"><summary>查看角色说明与逐条关系依据</summary><ul class="diagram-node-list">{node_text}</ul>{row_table(["来源角色", "去向角色", "关系内容", "流向类型", "依据", "证据"], rows)}</details></figure>'
+        if kind == "revenue":
+            scope = {"consolidated": "合并口径", "standalone": "单体口径", "segment": "分部口径"}[block["scope"]]
+            meta = f'{block["currency"]} · {entities[block["entity_id"]]} · {scope}'
+            rows = []
+            for row in sorted(block["rows"], key=lambda r: r["period"], reverse=True):
+                if row["kind"] == "estimate":
+                    amount, extra = f'{number(row["low"])}–{number(row["high"])}', ""
+                    if row.get("central") is not None:
+                        extra = f'<small>中枢约 {number(row["central"])}</small>'
+                    confidence = REVENUE_CONFIDENCE[row["confidence"]]
+                    basis = f'估算底稿 {row["estimate_id"]} {citations(row["evidence_ids"])}'
+                else:
+                    amount, extra, confidence = number(row["value"]), "", "—"
+                    basis = citations(row["evidence_ids"])
+                rows.append(f'<tr class="revenue-kind-{row["kind"]}"><th scope="row">{rich(row["period"])}</th>'
+                            f'<td class="revenue-amount" data-label="营业收入"><div class="revenue-figure">{amount}'
+                            f'<span>{esc(block["unit"])}</span>{extra}</div></td>'
+                            f'<td class="revenue-tag" data-label="属性">{REVENUE_KINDS[row["kind"]]}</td>'
+                            f'<td class="revenue-tag revenue-confidence" data-label="置信度">{confidence}</td>'
+                            f'<td data-label="说明与依据"><div>{rich(row["note"])} <small>{basis}</small></div></td></tr>')
+            if not rows:
+                rows.append('<tr class="revenue-unavailable"><td colspan="5">最近年度的营业收入未能取得或估算；原因、影响与补证路径见下方说明。</td></tr>')
+            return (f'<figure class="revenue-disclosure{" unavailable" if not block["rows"] else ""}" id="revenue-disclosure">'
+                    f'<figcaption><span class="figure-number">年度收入披露</span><h3>{rich(block["title"])}</h3>'
+                    f'<p class="chart-meta">{esc(meta)}</p></figcaption>'
+                    '<div class="table-wrap" tabindex="0" role="region" aria-label="年度收入披露，可横向滚动"><table class="revenue-table"><thead><tr>'
+                    '<th scope="col">年度</th><th scope="col">营业收入</th><th scope="col">属性</th><th scope="col">置信度</th><th scope="col">说明与依据</th>'
+                    f'</tr></thead><tbody>{"".join(rows)}</tbody></table></div>'
+                    f'<p class="chart-note">{rich(block["basis_note"])}</p><p class="chart-note">{rich(block["note"])}</p></figure>')
         if kind in ("timeline", "process"):
             items = []
             for item in block["items"]:
@@ -273,7 +302,7 @@ def render(content, cfg, data, audit_name, media=None):
     js = (ROOT / "assets/report.js").read_text(encoding="utf-8")
     snapshot = {k: cfg[k] for k in ("target_id", "as_of_date", "purpose", "report_status")}
     envelope = {"content":content,"project":snapshot,"audit_file":audit_name}
-    if content["version"] == "1.2":
+    if content["version"] in ("1.2", "1.3"):
         envelope["media"] = media
     payload = json.dumps(envelope, ensure_ascii=False,allow_nan=False).replace("<","\\u003c").replace(">","\\u003e").replace("&","\\u0026")
     document = f'''<!doctype html>

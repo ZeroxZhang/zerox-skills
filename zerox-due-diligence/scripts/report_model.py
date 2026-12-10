@@ -5,9 +5,19 @@ from datetime import date
 from urllib.parse import urlsplit
 
 from common import fail, finite
+from triangulate import significant
 
+CURRENT_VERSION = "1.3"
+VISUAL_VERSIONS = ("1.2", "1.3")
+EXPLAINED_VERSIONS = ("1.1", "1.2", "1.3")
 KINDS = {"actual": "历史数据", "estimate": "估算", "forecast": "预测", "company_claim": "企业自述", "mixed": "含不同数据属性"}
 PROCESS_TITLES = r"检索日志|模块适用|研究完成范围|评分覆盖|完整声明核验|访谈提纲|资料请求清单|research coverage|search log"
+# 年度收入是主报告的必披露项：每个报告用一个 revenue 块给出最近年度的实数、企业自述或估算区间。
+REVENUE_BLOCK = ["type", "title", "entity_id", "scope", "unit", "currency", "basis_note", "rows", "gap_id", "note"]
+REVENUE_ROW_COMMON = ["period", "kind", "evidence_ids", "note"]
+REVENUE_KINDS = {"actual": "披露数据", "company_claim": "企业自述", "estimate": "估算【推断】"}
+REVENUE_CONFIDENCE = {"high": "高", "medium": "中", "low": "低"}
+RECENT_YEARS = 3
 READER_TOPICS = {
     "identity": "公司是什么类型的业务，品牌与法律主体如何区分",
     "history_team": "何时创立、谁创办、处于什么发展阶段",
@@ -28,9 +38,12 @@ READER_TOPICS.update(EXTRA_TOPICS)
 BASIS = {"evidence": "资料支持", "company_claim": "公司口径", "inference": "分析示意", "unknown": "待核实"}
 
 
-def validate_content(content, cfg, data):
+def validate_content(content, cfg, data, estimates=None):
+    """estimates 为工作区估算结果 {estimate_id: 结果}；提供时核对收入披露块与估算底稿一致。"""
     evidence = {r["evidence_id"]: r for r in data["evidence-ledger"]}
     entities = {r["entity_id"] for r in data["entity-map"]} | {"industry"}
+    entity_types = {r["entity_id"]: r["entity_type"] for r in data["entity-map"]}
+    gaps = {r["gap_id"]: r for r in data["gap-register"]}
     people = {r["entity_id"] for r in data["entity-map"] if r["entity_type"] == "person"}
     brand_target = any(r["entity_id"] == cfg["target_id"] and r["entity_type"] == "brand" for r in data["entity-map"])
     used = set()
@@ -44,6 +57,8 @@ def validate_content(content, cfg, data):
     images = 0
     matrices = 0
     diagrams = 0
+    revenue = {"status": None, "section_id": None, "entity_id": None, "scope": None, "rows": 0,
+               "gap_id": None, "latest_period": None}
 
     def obj(value, required, optional, label):
         if not isinstance(value, dict):
@@ -90,6 +105,108 @@ def validate_content(content, cfg, data):
     def attribute(kind, ids):
         if kind == "actual" and any(evidence[eid]["attribute"] in ("forecast", "estimate") for eid in ids):
             fail("预测或估算证据不得标为历史实际数据")
+
+    def same(a, b):
+        return abs(a - b) <= 1e-9 * max(1.0, abs(a), abs(b))
+
+    def check_estimate_row(row, block, period):
+        low, high = finite(row["low"], "估算区间下限"), finite(row["high"], "估算区间上限")
+        if not 0 <= low <= high:
+            fail(f"{period} 年度收入估算区间需满足 0 ≤ 下限 ≤ 上限")
+        if row["confidence"] not in REVENUE_CONFIDENCE:
+            fail(f"{period} 年度收入估算的 confidence 需为 high / medium / low")
+        central = row.get("central")
+        if central is not None and not low <= finite(central, "估算中枢") <= high:
+            fail(f"{period} 年度收入估算中枢须落在估算区间内")
+        estimate_id = row["estimate_id"]
+        if not isinstance(estimate_id, str) or not re.fullmatch(r"EST-[0-9]{2,}", estimate_id):
+            fail(f"{period} 年度收入估算的 estimate_id 格式为 EST-01")
+        if estimates is None:
+            warnings.append(f"{period} 年度收入估算关联 {estimate_id}：未提供估算底稿，未核对区间、置信度与主体范围是否一致。")
+            return
+        result = estimates.get(estimate_id)
+        if result is None:
+            fail(f"{period} 年度收入估算引用的估算不存在或无法计算：{estimate_id}")
+        if result["status"] == "insufficient":
+            fail(f"{estimate_id} 的独立方法不足，不能作为年度收入披露；补充证据或登记缺口")
+        for key, name in (("entity_id", "主体"), ("scope", "范围"), ("unit", "单位")):
+            if result[key] != block[key]:
+                fail(f"{period} 年度收入估算与 {estimate_id} 的{name}不一致；先统一估算输出口径")
+        bounds = result["overlap"] if result["status"] == "triangulated" else result["backed_envelope"]
+        expected = [significant(bounds["low"]), significant(bounds["high"])]
+        if not (same(low, expected[0]) and same(high, expected[1])):
+            fail(f"{period} 年度收入估算区间须与 {estimate_id} 的结果一致（{expected[0]}–{expected[1]} {block['unit']}），不能手工改数")
+        if row["confidence"] != result["confidence"]:
+            fail(f"{period} 年度收入估算的置信度须与 {estimate_id} 的评级一致：{REVENUE_CONFIDENCE[result['confidence']]}")
+        if result["central"] is None:
+            if central is not None:
+                fail(f"{estimate_id} 的方法存在分歧，没有中枢；不能为 {period} 年度收入填写 central")
+        elif central is None or not same(central, result["central"]):
+            fail(f"{period} 年度收入估算中枢须与 {estimate_id} 的结果一致：{result['central']}")
+        if not set(row["evidence_ids"]) <= {eid for method in result["methods"] for eid in method["evidence_ids"]}:
+            fail(f"{period} 年度收入估算引用了 {estimate_id} 未使用的证据")
+        estimate_year = re.search(r"(?:19|20)\d{2}", result["period"])
+        if not estimate_year:
+            warnings.append(f"{period} 年度收入估算 {estimate_id} 的期间未写明年份，须人工核对二者是否为同一会计年度。")
+        elif estimate_year.group() != re.search(r"(?:19|20)\d{2}", period).group():
+            fail(f"{period} 年度收入估算与 {estimate_id} 的期间（{result['period']}）不是同一会计年度")
+
+    def check_revenue(block, sid):
+        if revenue["status"] is not None:
+            fail("年度收入披露块只能有一个")
+        obj(block, REVENUE_BLOCK, [], "年度收入披露")
+        for field in ("title", "unit", "currency", "basis_note", "note"):
+            text(block[field], f"年度收入披露.{field}")
+        if block["scope"] not in ("consolidated", "standalone", "segment"):
+            fail("年度收入披露的 scope 需为 consolidated / standalone / segment")
+        entity = block["entity_id"]
+        if entity not in entities:
+            fail(f"年度收入披露主体不存在：{entity}")
+        if entity == "industry" or entity in people or entity_types.get(entity) == "brand":
+            fail("年度收入属于经营主体或集团；品牌和自然人不是收入主体，先查明经营主体再披露")
+        rows = block["rows"]
+        if not isinstance(rows, list):
+            fail("年度收入披露 rows 必须为数组")
+        this_year, periods, years = int(cfg["as_of_date"][:4]), set(), []
+        for row in rows:
+            kind = row.get("kind") if isinstance(row, dict) else None
+            if kind not in REVENUE_KINDS:
+                fail("年度收入披露行的 kind 需为 actual / company_claim / estimate")
+            obj(row, REVENUE_ROW_COMMON + (["low", "high", "confidence", "estimate_id"] if kind == "estimate" else ["value"]),
+                ["central"] if kind == "estimate" else [], "年度收入披露行")
+            period = row["period"]
+            text(period, "年度收入披露期间")
+            found = re.search(r"(?:19|20)\d{2}", period)
+            if not found:
+                fail(f"年度收入披露行需写明会计年度：{period}")
+            if int(found.group()) >= this_year:
+                fail(f"年度收入只能披露已结束的会计年度：{period} 尚未结束")
+            if period in periods:
+                fail(f"年度收入披露行期间重复：{period}")
+            periods.add(period)
+            years.append((int(found.group()), period))
+            text(row["note"], f"{period} 年度收入说明")
+            refs(row["evidence_ids"], f"{period} 年度收入")
+            if kind == "estimate":
+                check_estimate_row(row, block, period)
+            else:
+                numeric(row, f"{period} 年度收入")
+                if row["value"] < 0:
+                    fail(f"{period} 年度收入不能为负")
+                attribute(kind, row["evidence_ids"])
+                for eid in row["evidence_ids"]:
+                    if evidence[eid].get("entity_id") != entity or evidence[eid].get("scope") != block["scope"]:
+                        fail(f"{period} 年度收入的证据 {eid} 属于其他主体或范围；跨主体数据须先换算并登记为推断")
+        recent = max((item for item in years if item[0] >= this_year - RECENT_YEARS), default=None)
+        if block["gap_id"] is not None and block["gap_id"] not in gaps:
+            fail(f"年度收入披露关联的缺口不存在：{block['gap_id']}")
+        if block["gap_id"] is not None and gaps[block["gap_id"]]["status"] != "open":
+            fail(f"年度收入披露关联的缺口 {block['gap_id']} 已关闭；已有数据时删除 gap_id，仍缺失时改用开放缺口")
+        if recent is None and block["gap_id"] is None:
+            fail(f"最近 {RECENT_YEARS} 个完整会计年度没有可披露的年度收入：关联开放缺口 gap_id，并在 note 说明原因、影响与补证路径")
+        revenue.update(status="disclosed" if recent else "unavailable", section_id=sid, entity_id=entity,
+                       scope=block["scope"], rows=len(rows), gap_id=block["gap_id"],
+                       latest_period=recent[1] if recent else None)
 
     def basis_refs(item, label):
         if not isinstance(item["basis"], str) or item["basis"] not in BASIS:
@@ -209,11 +326,12 @@ def validate_content(content, cfg, data):
             fail("堆叠图单图最多 24 个分项；应拆图以便阅读")
 
     obj(content, ["version", "title", "subtitle", "language", "summary", "scope_note", "sections"], [], "阅读稿")
-    if content["version"] not in ("1.0", "1.1", "1.2") or content["language"] not in ("zh-CN", "en"):
-        fail("阅读稿版本需为 1.2（历史稿兼容 1.0/1.1）；language 需为 zh-CN 或 en")
-    current = content["version"] == "1.2"
-    explained = content["version"] in ("1.1", "1.2")
-    topics = READER_TOPICS if current else LEGACY_TOPICS
+    if content["version"] not in ("1.0", "1.1", "1.2", "1.3") or content["language"] not in ("zh-CN", "en"):
+        fail("阅读稿版本需为 1.3（历史稿兼容 1.0/1.1/1.2）；language 需为 zh-CN 或 en")
+    current = content["version"] == CURRENT_VERSION
+    visual = content["version"] in VISUAL_VERSIONS
+    explained = content["version"] in EXPLAINED_VERSIONS
+    topics = READER_TOPICS if visual else LEGACY_TOPICS
     for field in ("title", "subtitle", "summary", "scope_note"):
         text(content[field], field)
     array(content["sections"], "sections")
@@ -221,7 +339,7 @@ def validate_content(content, cfg, data):
     for section in content["sections"]:
         obj(section, ["id", "title", "blocks"], ["summary"], "章节")
         sid = section["id"]
-        if not isinstance(sid, str) or not re.fullmatch(r"[a-z][a-z0-9-]*", sid) or sid in ids or sid.startswith(("chart-", "ref-", "topic-")):
+        if not isinstance(sid, str) or not re.fullmatch(r"[a-z][a-z0-9-]*", sid) or sid in ids or sid.startswith(("chart-", "ref-", "topic-", "revenue-")):
             fail(f"章节 ID 不合法或重复：{sid}")
         ids.add(sid)
         text(section["title"], "章节标题")
@@ -234,11 +352,11 @@ def validate_content(content, cfg, data):
             if not isinstance(block, dict):
                 fail("内容块必须为对象")
             kind = block.get("type")
-            if kind in ("people", "image", "matrix", "diagram") and not current:
+            if kind in ("people", "image", "matrix", "diagram") and not visual:
                 fail(f"{kind} 内容需要 version=1.2")
             if kind == "explanation":
                 if not explained:
-                    fail("explanation 内容需要 version=1.1 或 1.2")
+                    fail("explanation 内容需要 version=1.1 及以上")
                 obj(block, ["type", "topic", "title", "text", "status", "evidence_ids", "limitations"], [], kind)
                 topic = block["topic"]
                 if not isinstance(topic, str) or topic not in topics:
@@ -367,7 +485,7 @@ def validate_content(content, cfg, data):
                 text(block["title"], "图题")
                 scope(block, "图表")
                 if extended:
-                    if not current:
+                    if not visual:
                         fail("扩展图表需要 version=1.2")
                     extended_chart(block)
                     chart_count += 1
@@ -448,8 +566,12 @@ def validate_content(content, cfg, data):
                     business_flows += 1
                 elif block["purpose"] == "ownership":
                     ownership_maps += 1
+            elif kind == "revenue":
+                if not current:
+                    fail("年度收入披露块需要 version=1.3")
+                check_revenue(block, sid)
             elif kind in ("timeline", "process"):
-                obj(block, ["type", "title", "items"], ["purpose", "ordering"] if kind == "process" else (["purpose"] if current else []), kind)
+                obj(block, ["type", "title", "items"], ["purpose", "ordering"] if kind == "process" else (["purpose"] if visual else []), kind)
                 text(block["title"], kind)
                 array(block["items"], kind)
                 if kind == "timeline" and "purpose" in block:
@@ -504,11 +626,11 @@ def validate_content(content, cfg, data):
             warnings.append("交易过程尚不清楚，已披露限制并免画业务图；不得据此宣称已理解或验证商业模式。")
         if all(item["status"] == "unknown" for item in explanations.values()):
             warnings.append("全部理解主题均未知；当前只能交付问题边界，不能形成公司的实质评价。")
-        if brand_target and current and not ownership_maps:
+        if brand_target and visual and not ownership_maps:
             if explanations["identity"]["status"] != "unknown":
                 fail("目标是品牌：需要 purpose=ownership 的关系图说明品牌背后的经营主体、商标权利人及所属集团")
             warnings.append("品牌背后的主体仍未查明，已免画品牌—主体关系图；公司层判断不能形成。")
-    if current:
+    if visual:
         identity_section = explanations["identity"]["section_id"]
         if history_sections and any(sid != identity_section for sid in history_sections):
             fail("公司发展时间线需放在公司介绍所在章节")
@@ -524,11 +646,28 @@ def validate_content(content, cfg, data):
         if not images:
             warnings.append("未使用真实企业素材：核查官网Logo、产品/门店或官网截图是否可取得并适当使用，不能以占位或生成图冒充。")
     else:
-        warnings.append(f"旧版 {content['version']} 阅读稿未通过 1.2 财务、营销、竞争及展示契约；新生成请迁移至 1.2。")
+        warnings.append(f"旧版 {content['version']} 阅读稿未通过 1.2 财务、营销、竞争及展示契约；新生成请迁移至 1.3。")
+    if current:
+        if revenue["status"] is None:
+            fail("正文缺少年度收入披露块：每个报告须用一个 type=revenue 块披露最近年度的年度收入，未能取得或估算时关联开放缺口")
+        financial = explanations["financial_performance"]
+        if financial["section_id"] != revenue["section_id"]:
+            fail("年度收入披露块须与 financial_performance 解释放在同一章节")
+        if revenue["status"] == "disclosed" and financial["status"] == "unknown":
+            fail("已披露年度收入时，financial_performance 不能标为 unknown")
+        if revenue["status"] == "unavailable":
+            if financial["status"] == "supported":
+                fail("年度收入未能披露时，financial_performance 不能标为 supported")
+            warnings.append("年度收入未能披露：正文已说明原因与影响并关联开放缺口；报告不得标记完成。")
+    else:
+        revenue["status"] = "legacy_unchecked"
+        if content["version"] == "1.2":
+            warnings.append("1.2 阅读稿没有年度收入披露块：迁移到 1.3 并在财务章节加入 type=revenue 块后，才能重新生成或通过完成态验收。")
     return {"used_evidence": sorted(used), "chart_count": chart_count, "warnings": warnings,
             "reader_coverage": {"status": "mapped" if current else "legacy_unchecked",
                                 "topics": explanations, "business_flow_count": business_flows,
                                 "ownership_map_count": ownership_maps,
                                 "company_timeline_count": len(history_sections), "people_block_count": len(people_sections),
                                 "image_count": images, "matrix_count": matrices, "diagram_count": diagrams,
+                                "revenue_disclosure": revenue,
                                 "meaning": "只检查必答主题的结构映射；须独立阅读正文并复述，不能据此认定解释充分或事实正确。"}}

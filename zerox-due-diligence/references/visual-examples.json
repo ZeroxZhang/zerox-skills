@@ -1,6 +1,6 @@
 {
   "format": "visual-recipes",
-  "report_content_version": "1.2",
+  "report_content_version": "1.3",
   "description": "可复制的单块视觉配方，不是完整报告，也不能直接交给构建器。先找出要解释的规律或关系，再选择最合适的图，不把全部配方塞入每份报告。",
   "editing_rules": [
     "只将所选recipe的block复制到报告相应section.blocks；用途与编辑说明保留在工作底稿，不成为正文。",

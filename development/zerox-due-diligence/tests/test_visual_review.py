@@ -119,6 +119,16 @@ class VisualReviewTests(unittest.TestCase):
                       codes(review_visuals(content(explain("competition"), {"type": "image"},
                                                    {"type": "people", "profiles": []}))))
 
+    def test_revenue_panel_carries_revenue_numbers_but_is_not_a_quantitative_chart(self):
+        revenue = {"type": "revenue", "rows": [{"period": "2025"}]}
+        with_panel = review_visuals(content(explain("financial_performance"), revenue))
+        self.assertNotIn("topic_without_analytical_visual", codes(with_panel))
+        self.assertEqual(with_panel["rows"][0]["counts"]["revenue_blocks"], 1)
+        self.assertEqual(with_panel["summary"]["counts"]["quantitative_charts"], 0)
+        empty = review_visuals(content(explain("financial_performance"), {"type": "revenue", "rows": []}))
+        self.assertIn("topic_without_analytical_visual", codes(empty))
+        self.assertEqual(empty["rows"][0]["counts"]["revenue_blocks"], 0)
+
     def test_short_conclusion_can_have_no_visual(self):
         self.assertEqual(review_visuals(content({"type": "callout", "title": "建议", "text": "有条件推进。"}))["warnings"], [])
 

@@ -7,6 +7,8 @@ from common import cli, dumps, fail, load_json, read_project, safe_write, struct
 from build_audit_report import build as build_audit
 from report_html import render
 from report_media import load_media
+from report_model import CURRENT_VERSION
+from triangulate import load_estimates
 from visual_review import review_visuals
 
 
@@ -40,8 +42,8 @@ def build(project, output, sections=None, overwrite=False, content=None):
         fail("主报告输出需为 .html；旧底稿输出可用 .md")
     if content is None:
         fail("HTML 主报告需要 --content 编辑后的阅读稿 JSON；不可直接拼接模块或台账")
-    if not isinstance(content, dict) or content.get("version") != "1.2":
-        fail("新 HTML 主报告需要 version=1.2：补齐公司、财务、营销与竞争主题及必要展示；旧 1.0/1.1 仅支持历史阅读检查")
+    if not isinstance(content, dict) or content.get("version") != CURRENT_VERSION:
+        fail(f"新 HTML 主报告需要 version={CURRENT_VERSION}：补齐年度收入披露及公司、财务、营销与竞争主题；旧 1.0/1.1/1.2 仅支持历史阅读检查")
     if sections is not None:
         fail("--sections 仅用于旧版 Markdown 底稿；HTML 请使用 --content")
     cfg, data = read_project(project)
@@ -54,7 +56,10 @@ def build(project, output, sections=None, overwrite=False, content=None):
             fail(f"输出已存在，需明确 --overwrite：{path}")
         if not path.parent.is_dir():
             fail(f"输出父目录不存在：{path.parent}")
-    document, validation = render(content, cfg, data, audit.name, media=load_media(content, project))
+    estimates, estimate_errors, _ = load_estimates(project, cfg, data)
+    if estimate_errors:
+        fail("无法组装含估算错误的数据：" + "；".join(estimate_errors))
+    document, validation = render(content, cfg, data, audit.name, media=load_media(content, project), estimates=estimates)
     visual_review = review_visuals(content)
     # 先完整生成两个文件；检查失败不写入最终目录。
     with tempfile.TemporaryDirectory(prefix="zerox-report-") as tmp:
@@ -72,7 +77,7 @@ def build(project, output, sections=None, overwrite=False, content=None):
             "reader_coverage": validation["reader_coverage"],
             "visual_review": visual_review,
             "report_status": cfg["report_status"],
-            "next": "运行 check_report.py，并复核图表事实、桌面/移动阅读与打印布局；结构通过不证明事实正确。"}
+            "next": "运行 check_report.py，并复核图表事实、年度收入披露、桌面/移动阅读与打印布局；结构通过不证明事实正确。"}
 
 
 def main():

@@ -18,7 +18,7 @@ MODULE_TERMS = {
     "09": ("营销 获客 内容 活动 渠道 转化 订单 合同 验收 回款", "官网活动及案例原页/双方合同/客户侧披露"),
     "10": ("产能 质量 延期 连续性 灾备", "生产记录/认证机构"),
     "11": ("专利 开源 数据权利 安全 模型成本", "权利原件/产品文档"),
-    "12": ("营收规模 收入结构 毛利率 净利率 财报 审计 现金流 应收 债务", "官网投资者关系/监管申报/审计报表及附注"),
+    "12": ("营收规模 收入结构 营业收入 销售收入 毛利率 净利率 财报 审计 现金流 应收 债务", "官网投资者关系/监管申报/审计报表及附注"),
     "13": ("诉讼 执行 处罚 和解 担保", "法院/监管原始记录"),
     "14": ("排放 安全 劳工 事故 整改", "监管/第三方核验"),
     "15": ("违约 欠薪 风险 澄清 反证", "原始案件/公司回应"),
@@ -247,15 +247,44 @@ def verification_tasks(cfg, data):
     return tasks
 
 
+def revenue_tasks(cfg, data):
+    """年度收入是必披露项：先穷尽披露，再收集估算驱动数据；全部是未执行计划。"""
+    entity = next((row for row in data["entity-map"] if row["entity_id"] == cfg["target_id"]), None)
+    if entity is None or entity["entity_type"] == "person":
+        return []
+    target_id = cfg["target_id"]
+    is_brand = entity["entity_type"] == "brand"
+    common = {"entity_id": target_id, "module": "12", "status": "not_executed", "to": cfg["as_of_date"]}
+    return [{
+        **common, "task_id": f"revenue:{target_id}:disclosure", "task_type": "revenue_disclosure",
+        "depends_on": [f"brand:{target_id}:resolution"] if is_brand else [],
+        "query": f'"{cfg["target"]}" 营业收入 营收 募集说明书 评级报告 招股说明书 新三板 挂牌 年报 参股 收购标的 民营企业500强 纳税大户 annual revenue filing',
+        "source": "发债募集说明书与评级报告、已撤回或被否的招股材料、新三板挂牌年报、上市公司关联公告、榜单与政府公示、竞品招股书行业报告、海外登记机构年报",
+        "goal": "年度收入是必披露项：先穷尽直接与准直接披露，再考虑估算。逐类记录已检索、已取得或未找到；"
+                "取得的收入写明主体、期间、合并范围与原文位置。纳税额、GMV、融资额和估值都不是营业收入。"
+                + (" 品牌目标先完成主体追溯，再以经营主体名称检索。" if is_brand else "")
+                + " 方法见 references/revenue-estimation.md。",
+    }, {
+        **common, "task_id": f"revenue:{target_id}:drivers", "task_type": "revenue_drivers",
+        "depends_on": [f"revenue:{target_id}:disclosure"],
+        "query": f'"{cfg["target"]}" 参保人数 社保人数 员工人数 环评 产能 排污许可证 门店数 客户数量 月销 中标 广告投放 employees capacity stores',
+        "source": "工商年报社保人数、环评与排污许可公示、官网门店列表与地图POI、电商及应用数据、招投标记录、上下游上市公司披露",
+        "goal": "披露不足时按收入驱动树收集估算输入：先定口径，再按行业选择三种以上相互独立的方法，每种至少一个有证据的输入；"
+                "登记主体、期间、单位与局限，写入 estimates/ 并用 triangulate.py 计算。只有假设的方法不能计入交叉验证。",
+    }]
+
+
 def plan(cfg, data):
     as_of = iso_date(cfg["as_of_date"])
     listed, _ = listed_entities(cfg, data)
-    # 顺序即优先级：约定的关键问题与核验任务，其次官网与品牌追溯，再是管理层言行与泛化候选。
+    # 顺序即优先级：约定的关键问题与核验任务，其次官网与品牌追溯，再是管理层言行、年度收入披露挖掘，
+    # 然后是按问题选择的来源能力任务，最后才是泛化候选。
     # 官网基础阅读独立于模块裁剪；栏目不存在不等于已完成其他页面的阅读。
     source_plan = build_source_plan(cfg, data)
     # 能力任务按问题、主体和辖区裁剪，插在泛化关键词之前；它们仍是未执行计划。
     tasks = (question_tasks(cfg, data) + verification_tasks(cfg, data) + official_site_tasks(cfg, data)
-             + brand_tasks(cfg, data) + statement_tasks(cfg, data, listed) + source_plan["tasks"])
+             + brand_tasks(cfg, data) + statement_tasks(cfg, data, listed) + revenue_tasks(cfg, data)
+             + source_plan["tasks"])
     for entity in data["entity-map"]:
         aliases = [entity["legal_name"], *(entity["aliases"] or [])]
         if entity["security_code"]:
@@ -299,7 +328,7 @@ def plan(cfg, data):
     return {"type": "plan_only", "target": cfg["target"], "as_of_date": cfg["as_of_date"],
             "listed_entities": listed, "network": cfg["constraints"]["network"], "tasks": tasks,
             "source_selection": source_plan["summary"],
-            "estimation_note": "未披露的规模、营收或份额若影响关键问题，按 references/estimation-triangulation.md 用至少两种独立方法估算区间，结果标为【推断】。",
+            "estimation_note": "年度收入是必披露项：先穷尽直接与准直接披露；仍不足时按 references/revenue-estimation.md 定口径、建收入驱动树，用三种以上相互独立的方法估算，独立性与区间由 triangulate.py 核对，结果标为【推断】并以区间、中枢和置信度披露。其他未披露的规模或份额同样按 references/estimation-triangulation.md 处理。",
             "stop_rule": "按约定核心问题审核证据、重大冲突和剩余缺口；研报检索须真实执行，资料取得不足保持原状态。关键问题仍不可判则受限，不能靠缩小范围宣称完成。来源能力任务另有预算和触发条件，未选项不能写成已检索或无风险。",
             "warning": "此输出不是检索记录，未访问任何外部来源。source_capability 任务同样尚未执行；能力登记里的核验日期不是本次访问。"}
 

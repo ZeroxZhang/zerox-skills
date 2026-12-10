@@ -5,6 +5,7 @@ from pathlib import Path
 
 from common import CONTRACT, ROOT, InputError, cli, fail, load_json, read_project, research_gate, safe_write, structural_errors, semantic_errors
 from scoring import project_score
+from triangulate import display
 
 
 DISPLAY = {
@@ -52,9 +53,36 @@ def table(rows, columns):
 
 def estimate_audit(result):
     """保留输入、口径和计算过程，使独立底稿能够复算；基准值不是正文点估计。"""
+    def span(bounds):
+        return f"{display(bounds['low'])}–{display(bounds['high'])} {result['unit']}" if bounds else "无：有证据方法的区间存在分歧"
+    summary = []
+    for method in result["methods"]:
+        inputs = method["inputs"]
+        if method["method_id"] in result["independent_methods"]:
+            included = "是"
+        elif method["check_only"]:
+            included = "否，仅作参照"
+        else:
+            included = "否"
+        summary.append({
+            "method_id": method["method_id"], "name": method["name"],
+            "model": f"{method['model']}·{method['model_name']}" if method["model"] else "未标注",
+            "range": span(method), "included": included,
+            "assumptions": "、".join(name for name, item in inputs.items() if item["basis"] == "assumption") or "无",
+            "independent_of": method["independent_of"], "limitations": method["limitations"]})
     parts = [f"#### {cell(result['estimate_id'])} · {cell(result['metric'])}",
              table([result], [("entity_id", "主体"), ("scope", "范围"), ("period", "期间"),
-                              ("unit", "结果单位"), ("claim_id", "关联声明"), ("purpose", "问题与用途"), ("status_name", "状态")])]
+                              ("unit", "结果单位"), ("claim_id", "关联声明"), ("purpose", "问题与用途"), ("status_name", "状态")]),
+             table([{"overlap": span(result["overlap"]),
+                     "central": display(result["central"]) + " " + result["unit"] if result["central"] is not None else "无",
+                     "confidence": result["confidence_name"], "basis": result["confidence_basis"],
+                     "backed": span(result["backed_envelope"]), "meaning": result["central_meaning"]}], [
+                 ("overlap", "独立方法重叠区间"), ("central", "区间中枢"), ("confidence", "置信度"),
+                 ("basis", "评级依据"), ("backed", "有证据方法包络"), ("meaning", "中枢含义")]),
+             "置信度只反映独立方法的数量、一致性及有无披露锚点，不是统计意义上的概率。方法汇总：\n\n"
+             + table(summary, [("method_id", "方法"), ("name", "名称"), ("model", "模型"), ("range", "估算区间"),
+                                ("included", "计入交叉验证"), ("assumptions", "假设输入"),
+                                ("independent_of", "独立于"), ("limitations", "主要局限")])]
     for method in result["methods"]:
         parts.append(f"##### {cell(method['method_id'])} · {cell(method['name'])}")
         parts.append(table([method], [("formula", "原始公式"), ("unit_factor", "乘以换算因子"),
