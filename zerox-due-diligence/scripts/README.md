@@ -2,6 +2,20 @@
 
 在 Skill 根目录执行，Python 3.10+，标准库；Windows 可按环境改用 `py -3`。中文 UTF-8 输入输出。默认不联网、不外发文件，不依赖私有插件或密钥。命令中的 `/tmp` 是示例，可替换为有权限的工作目录。
 
+## 从名称查原件、重建现金、比较行动
+
+这三条命令也适用于短答或单项委托，在技能根目录执行。
+
+```bash
+python3 scripts/discover_filings.py --name "Badger Meter, Inc." --as-of 2025-02-28
+python3 scripts/earnings_quality.py --input earnings.json --output cash-bridge.json
+python3 scripts/decision_options.py --input options.json --output decision-at-cutoff.json
+```
+
+第一条默认生成候选检索路线。用 `--snapshot` 可读取已保存的 SEC 索引，用 `--online` 可显式取得官方索引。按申报日筛选，查到目录后仍要阅读对应正文和附件。完整用法、跨市场路径及时间口径见[原件发现](../references/original-source-discovery.md)。
+
+后两条从[盈利质量与现金重建](../references/economic-reconstruction.md)和[决策证据的价值](../references/decision-tests.md)中的 JSON 示例起步。每次使用同一主体、期间和单位，逐项替换为有依据的数据。需要从当期经营现金核至期末余额时，在财务输入中加入可选的 `cash_rollforward`。计算文件保存到项目工作区；后来取得的证据与当时的决策各自留档。
+
 ## 工作区与配置
 
 ```bash

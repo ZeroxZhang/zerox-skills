@@ -89,6 +89,8 @@
 
 发现影响结论的异常后，回到原始材料提取新的检索线索，按[交易对手反查](sources/source-strategy.md#沿交易另一方查证)推进一轮，并将结果关联到原关键问题。用[经营驱动拆解](operating-drivers.md)核算可解释的变化，把尚未解释的部分用于选择下一份证据。涉及行动时，用[改判条件](decision-tests.md)判断追加取证是否还会改变选择。
 
+对于只给名称的研究，Phase 1–3 用[原始披露发现](original-source-discovery.md)找到法律主体、文件索引和原件。在 Phase 5 比较利润、现金和扩张能力时，按[盈利质量与现金重建](economic-reconstruction.md)逐项对账。进入 Phase 7 时，按[目的手册](purpose-playbooks.md)选择决策人，以事前可得资料定行动与改判条件；后续财报到来时保留原判断，另记命中、推翻或不可检验。
+
 ## 实际项目操作
 
 1. 用 `init_project.py` 在技能包外新建工作区；品牌目标加 `--target-type brand`。目标、目的、日期写入配置，关键问题写入 `key_questions`。`scoring_enabled` 默认 false；公司研究和目的未定不评分。

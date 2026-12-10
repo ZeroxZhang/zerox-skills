@@ -8,6 +8,7 @@
   <a href="https://github.com/ZeroxZhang/zerox-skills"><img src="https://img.shields.io/badge/GitHub-ZeroxZhang%2Fzerox--skills-181717?logo=github" alt="GitHub repository"></a>
   <a href="https://github.com/ZeroxZhang/zerox-skills/stargazers"><img src="https://img.shields.io/github/stars/ZeroxZhang/zerox-skills?style=flat" alt="GitHub stars"></a>
   <a href="./scripts/README.md"><img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white" alt="Python 3.10+"></a>
+  <a href="https://github.com/ZeroxZhang/zerox-skills/tree/zerox-due-diligence-v1.0.0/zerox-due-diligence"><img src="https://img.shields.io/badge/skill-v1.0.0-236839" alt="Skill v1.0.0"></a>
   <a href="./SKILL.md"><img src="https://img.shields.io/badge/Agent_Skill-Company_%26_Brand_Research-2563EB" alt="Company and brand research skill"></a>
 </p>
 
@@ -23,6 +24,16 @@
 可以只为了解一家公司而使用，也可以围绕投资、并购、战略或商业合作、客户授信、供应商准入、竞品研究开展专项。公司研究默认不打综合分；专项评分也只在明确需要时启用。
 
 [看示例](#zh-example) · [研究能力](#zh-capabilities) · [安装与使用](#zh-use) · [运行工具](#zh-tools) · [能力边界](#zh-limits) · [文档导航](#zh-docs)
+
+### v1.0.0 增加了什么
+
+| 研究任务 | 从哪里入手 | 对决策的影响 |
+| --- | --- | --- |
+| 手里只有公司名 | 从法定名称查申报标识、申报索引及当时已发布的原件。美国申报主体可用 SEC 工具，其他市场沿当地官方入口查找。[发现方法](references/original-source-discovery.md) | 分清谁申报、何时发布、哪一方亲历了待证事实。 |
+| 判断增长能否自筹资金 | 从报告利润核对经营现金，再分列必要投入、扩张、收购和分配，并核至期末现金余额。[重建方法](references/economic-reconstruction.md) | 能回答本年经营产生了多少可用资金、还需动用多少储备，以及哪一项假设最影响判断。 |
+| 同一家公司面向不同决策人 | 按角色列行动、替代选择、补证与改判门槛，先记录预测，再与后续披露核对。[专项手册](references/purpose-playbooks.md) · [改判方法](references/decision-tests.md) | 投资研究关注回报与价格，采购关注验收与替代，信用分析关注到期还款来源。 |
+
+技能从本版开始独立打标签。复现本版可在仓库中运行 `git checkout --detach zerox-due-diligence-v1.0.0`。报告内容契约使用 1.3。
 
 <a id="zh-example"></a>
 ### 先看一份完整报告
@@ -183,7 +194,7 @@ python3 scripts/search_plan.py \
 ### 能力边界
 
 - **有证据才下结论。** 实际、预测、估算和未知分别标注；估算区间来自输入假设与区间运算，不是统计置信区间，也不是审计后的财务数据。年度收入的估算结果标为推断，不能用于计算利润率或估值；确实无法取得或估算时，报告如实说明并保持受限状态。
-- **脚本不替代研究。** 工具不自动联网搜索、购买资料或执行访谈，不自带付费数据库；资料访问取决于 Agent 环境及已有授权。来源能力登记只帮助选择候选入口，不表示这些入口已经接通或已经查过。
+- **脚本不替代研究。** 默认离线。SEC 发现工具可显式联网读取官方公开索引。原文和附件仍需实际打开核验；数据库订阅、访谈及其他原始材料的取得取决于已有访问权限。来源能力登记只帮助选择候选入口，不表示这些入口已经接通或已经查过。
 - **检查通过不等于研究完成。** 自动检查覆盖结构、引用和部分一致性；原文含义、可比口径、因果解释与结论仍须实质复核。关键问题无法回答时保留受限状态，资料获取与阅读覆盖另行记录。
 - **图文必须有依据。** 使用真实企业图片时记录来源与使用范围；虚构示例不拿生成图片冒充真实素材。HTML 可离线阅读，PDF 通过浏览器打印生成，不提供原生 Word 导出。
 
@@ -210,6 +221,16 @@ This is a company and brand research skill for AI agents. It provides research m
 Use it simply to understand a business, or add a specific purpose: investment, acquisition, strategic or commercial partnership, customer credit, supplier qualification, or competitor research. General company research does not produce an overall score; scoring for a specific purpose is opt-in.
 
 [Example](#en-example) · [Capabilities](#en-capabilities) · [Installation and use](#en-use) · [Local tools](#en-tools) · [Limits](#en-limits) · [Documentation](#en-docs)
+
+### What is new in v1.0.0
+
+| Research task | Starting point | Decision it informs |
+| --- | --- | --- |
+| Start with only a company name | Resolve the legal entity, locate its filing index and retrieve originals published by the cutoff. Use the SEC tool for US filers or the relevant local registry elsewhere. [Discovery guide](references/original-source-discovery.md) | Identify the filer, publication date and which party directly observed the fact. |
+| Assess whether growth can fund itself | Reconcile reported profit to operating cash. Separate required investment, expansion, acquisitions and distributions, then reconcile opening and closing cash balances. [Reconstruction guide](references/economic-reconstruction.md) | Quantify internally generated funds, the draw on reserves and the assumption that matters most. |
+| Evaluate the same facts for different decision makers | Record the action, alternative, evidence request and reversal threshold for each role. Freeze expectations before reading subsequent results. [Purpose playbooks](references/purpose-playbooks.md) · [Decision tests](references/decision-tests.md) | Examine return at a given price for an investor, acceptance and alternatives for a buyer, and repayment at maturity for a lender. |
+
+This is the first independently tagged version of the skill. To reproduce it, run `git checkout --detach zerox-due-diligence-v1.0.0` in the repository. The report content contract is version 1.3.
 
 <a id="en-example"></a>
 ### Start with a complete report
@@ -375,7 +396,7 @@ Add `--target-type brand` for a brand target. Initialization creates unverified 
 ### Limits
 
 - **Conclusions require evidence.** Actuals, forecasts, estimates, and unknowns are labeled separately. Estimated ranges reflect input assumptions and interval arithmetic; they are neither statistical confidence intervals nor audited financial results. Revenue estimates are marked as inferences and are not used to calculate margins or valuation. When revenue truly cannot be obtained or estimated, the report says so and stays limited.
-- **Scripts do not replace research.** They do not automatically search the web, buy materials, or conduct interviews, and include no paid database access. Available materials depend on the agent's environment and granted permissions. The source capability registry only helps choose candidate entries; it does not mean those entries are connected or have been searched.
+- **Scripts do not replace research.** The tools default to offline operation. The SEC discovery command can explicitly fetch official public indexes. Researchers still need to open filings and exhibits. Access to other sources, subscriptions and interviews depends on available permissions. The source capability registry only helps choose candidate entries; it does not mean those entries are connected or have been searched.
 - **Passing checks does not mean research is complete.** Automated checks cover structure, references, and some consistency rules. Source meaning, comparable definitions, causal explanations, and conclusions still need substantive review. Unanswerable key questions keep the report limited; material access and reading coverage are recorded separately.
 - **Visuals need support.** Real company images require source and usage records; fictional examples do not pass generated images off as real assets. HTML works offline, PDF comes from browser printing, and native Word export is not provided.
 

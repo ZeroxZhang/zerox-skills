@@ -14,6 +14,8 @@ python3 -m unittest discover -s development/zerox-due-diligence/tests -q
 
 覆盖报告与媒体、官网检索、品牌主体与自然人角色、关键问题和模块裁剪、来源能力登记与按问题选择、估算独立性与声明关联、年度收入披露块与内容版本迁移，以及安装和完整示例。测试可以用 `zerox_dd_root` 指向另一份完整技能目录，默认读取仓库中的 `zerox-due-diligence/`。来源选择夹具是合成场景，不代表外部来源已被访问。
 
+新增回归覆盖披露索引的时点筛选、盈利质量重建和按决策后果选择补证。真实案例对照应给通用研究、上一版和候选版相同的名称、基准日、题目和检索预算。先固定各自的原始回答与推翻条件，再读下一期披露，逐项记录命中、推翻或仍未知。
+
 运行包中的完整示例见 [examples](../../zerox-due-diligence/examples/README.md)。测试、缓存、覆盖率、截图和临时结果不复制到技能安装目录；正式测试源码纳入版本管理，过程材料不入库。单元测试通过不证明真实公司资料或研究结论正确。
 
 ## English
@@ -27,5 +29,7 @@ python3 -m unittest discover -s development/zerox-due-diligence/tests -q
 ```
 
 Coverage includes reports and media, website planning, brand entities and natural-person roles, key questions and module scope, the source capability registry and question-led selection, estimate independence and claim links, the annual revenue disclosure block and content-version migration, installation, and the complete example. Set `zerox_dd_root` to test another complete skill directory; the default is the repository's `zerox-due-diligence/`. Source-selection fixtures are synthetic and do not mean any external source was accessed.
+
+Additional regression coverage exercises filing cutoffs, earnings quality reconstruction and choosing evidence by its decision impact. For a historical comparison, give general research, the baseline and the candidate the same company name, cutoff, brief and search budget. Freeze each original answer and falsifier before opening the next disclosure. Record supported, contradicted and unresolved expectations separately.
 
 See the shipped [example](../../zerox-due-diligence/examples/README.md). Tests, caches, coverage data, screenshots, and temporary results are excluded from skill installation. Maintained test source is versioned; process artifacts are not. Passing tests does not establish the truth of real company evidence or research conclusions.

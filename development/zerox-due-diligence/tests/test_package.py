@@ -77,6 +77,24 @@ class PackageTests(unittest.TestCase):
         self.assertFalse((test_home / ".codex/skills/zerox-due-diligence").exists())
         self.assertEqual((test_home / "keep.txt").read_text(), "unrelated")
 
+    def test_installed_research_commands_run_from_published_examples(self):
+        installed = self.install(ROOT, self.base / "recipient", self.snippets[0])
+        routes = self.run_cli(installed, "discover_filings.py", "--name", "Example Company",
+                              "--as-of", "2025-02-28")
+        self.assertEqual(routes["status"], "plan_only")
+        for guide, command, expected_field in (
+            ("economic-reconstruction.md", "earnings_quality.py", "reinvestment"),
+            ("decision-tests.md", "decision_options.py", "current_best"),
+        ):
+            with self.subTest(guide=guide):
+                prose = (installed / "references" / guide).read_text(encoding="utf-8")
+                sample = re.search(r"```json\n(.*?)\n```", prose, re.S)
+                self.assertIsNotNone(sample, f"{guide} needs a runnable JSON example")
+                input_path = self.base / (guide + ".json")
+                input_path.write_text(sample.group(1), encoding="utf-8")
+                result = self.run_cli(installed, command, "--input", input_path)
+                self.assertIn(expected_field, result)
+
     def test_installed_example_rebuilds_without_source_checkout(self):
         installed = self.install(ROOT, self.base / "recipient", self.snippets[0])
         configs = list((installed / "examples").rglob("project-config.json"))
