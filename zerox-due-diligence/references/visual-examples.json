@@ -214,7 +214,7 @@
     {
       "id": "estimate-triangulation",
       "question": "未披露的规模或营收，用几种独立方法估出来大约在什么区间，方法之间是否一致？",
-      "use_when": "已按 references/estimation-triangulation.md 运行 triangulate.py，结果为 triangulated 或 divergent；直接使用其 presentation 输出，或按下列结构手工填写。",
+      "use_when": "已用项目台账运行 triangulate.py 核对估算，结果为 triangulated 或 divergent；直接使用其 presentation 输出，或按下列结构手工填写。",
       "do_not_use_when": "结果为 insufficient；方法共用同一证据；把估算与财报实际值画在同一张图或同一条趋势线上；只给单点不给区间。",
       "edit_notes": [
         "kind 固定为 estimate；每个方法一行，label 写方法名，low/high 为该方法区间，evidence_ids 为该方法的证据。",

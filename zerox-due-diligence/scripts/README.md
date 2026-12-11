@@ -4,7 +4,7 @@
 
 ## 从名称查原件、重建现金、比较行动
 
-这三条命令也适用于短答或单项委托，在技能根目录执行。
+短答或单项核验也可直接使用相应命令。
 
 ```bash
 python3 scripts/discover_filings.py --name "Badger Meter, Inc." --as-of 2025-02-28
@@ -12,9 +12,9 @@ python3 scripts/earnings_quality.py --input earnings.json --output cash-bridge.j
 python3 scripts/decision_options.py --input options.json --output decision-at-cutoff.json
 ```
 
-第一条默认生成候选检索路线。用 `--snapshot` 可读取已保存的 SEC 索引，用 `--online` 可显式取得官方索引。按申报日筛选，查到目录后仍要阅读对应正文和附件。完整用法、跨市场路径及时间口径见[原件发现](../references/original-source-discovery.md)。
+披露发现命令默认生成跨市场候选路线。查询 SEC 时，用 `--snapshot` 读取已保存的索引，或设置含机构和公开联系方式的 `SEC_USER_AGENT` 后用 `--online` 取得官方索引。按申报日筛选，命中后打开对应正文和附件。
 
-后两条从[盈利质量与现金重建](../references/economic-reconstruction.md)和[决策证据的价值](../references/decision-tests.md)中的 JSON 示例起步。每次使用同一主体、期间和单位，逐项替换为有依据的数据。需要从当期经营现金核至期末余额时，在财务输入中加入可选的 `cash_rollforward`。计算文件保存到项目工作区；后来取得的证据与当时的决策各自留档。
+现金重建和行动比较均从对应的 JSON 示例起步，逐项填写同一主体、期间和单位下有依据的数据。要从当期经营现金核至期末余额，在财务输入中加入 `cash_rollforward`。把计算结果保存到项目工作区，后续证据与当时的决策分别留档。
 
 ## 工作区与配置
 
@@ -24,17 +24,17 @@ python3 scripts/init_project.py --output /tmp/dd-example --target "待核验法�
 python3 scripts/init_project.py --output /tmp/dd-brand --target "品牌名" --target-type brand --purpose company_research
 ```
 
-初始化还会创建待编辑的 `report-content.json`（HTML 主报告内容模板，含年度收入披露块，不代表已完成分析）和空的 `estimates/` 目录。`--target-type brand` 把目标登记为品牌：在以已核实的 `operator` 或 `brand_of` 关系查明经营主体之前，控制链与上市关系保持待核实，完成态检查也会拒绝；做法见[从品牌到公司](../references/brand-to-company.md)。
+初始化还会创建待编辑的 `report-content.json`（HTML 主报告内容模板，含年度收入披露块，不代表已完成分析）和空的 `estimates/` 目录。`--target-type brand` 把目标登记为品牌：在以已核实的 `operator` 或 `brand_of` 关系查明经营主体之前，控制链与上市关系保持待核实，完成态检查也会拒绝。
 
 `--as-of YYYY-MM-DD` 可设置历史截止日；默认按 `--timezone Asia/Shanghai` 的执行当日。平台没有 IANA 时区数据时可显式选 `--timezone UTC` 并注明时区差异。`--listing-status listed --exchange 交易所 --security-code 代码` 只是输入信息，会预建研报需求，身份仍待核实。
 
 目的编码：company_research 公司研究；investment 投资、acquisition 并购、partnership 合作、credit 授信、supplier 供应商、competitor 竞品为专项。明确了解公司是已确认目的；未给目的才保留 null/pending。所有项目评分默认关闭；六类专项确实需要评分时可用 `--enable-scoring` 初始化评分行，再确认项目评分条件。改变目的或权重后同步评分行，不能沿用旧目的分数。
 
-`key_questions` 记录研究开始时约定的关键问题，每项为 `{kq_id, question, why_it_matters, sub_questions, claim_ids, status, answer}`；`kq_id` 形如 KQ-01，`status` 为 open/answered/answered_with_limits/unanswerable。已回答须写 `answer` 并关联声明，判定无法回答须写原因。仍有 open 或 unanswerable 时不能完成约定范围。写法见[工作流](../references/workflow.md)。
+`key_questions` 记录研究开始时约定的关键问题，每项为 `{kq_id, question, why_it_matters, sub_questions, claim_ids, status, answer}`；`kq_id` 形如 KQ-01，`status` 为 open/answered/answered_with_limits/unanswerable。已回答须写 `answer` 并关联声明，判定无法回答须写原因。仍有 open 或 unanswerable 时不能完成约定范围。
 
 配置 `module_scope` 对01–18分别给 pending/applicable/deferred/not_applicable：deferred 表示适用但本次未展开，not_applicable 表示确实不适用，两者都必须写理由。模块01、02、03、05、09、12、15不能 deferred 或 not_applicable；上市关系触发后模块18同样不能。`events` 每项包含 date/entity_id/description；`industry_keywords`、`languages` 控制计划；`peer_required` 表示关键问题需要可比/上下游补证。
 
-`identity_status=resolved` 要与实体台账一致；`control_chain_checked=true` 和 `control_evidence_ids` 需实证。关系表记录多条边；待核实边允许 effective_from 为空，verified 则须真实生效日期与证据。有效区间为左闭右开，proposed 不等于已交割。品牌角色关系 `trademark_holder/operator/brand_of/licensee/manufacturer/distributor` 的下层（child）须为品牌或业务单元；主体角色、自然人权利人和子品牌例外统一见[从品牌到公司](../references/brand-to-company.md)。前三种参与相关主体的控制链检索；商标归属与经营控制分开解释，授权、生产和经销不构成控制。`category_exemptions` 仅可用于制度不适用或尚无相应期的官方中期材料，必须说明依据；不能豁免难取得的研报。
+`identity_status=resolved` 要与实体台账一致；`control_chain_checked=true` 和 `control_evidence_ids` 需实证。关系表记录多条边；待核实边允许 effective_from 为空，verified 则须真实生效日期与证据。有效区间为左闭右开，proposed 不等于已交割。品牌角色关系 `trademark_holder/operator/brand_of/licensee/manufacturer/distributor` 的下层（child）须为品牌或业务单元。上层通常为法律主体、集团或分支，`trademark_holder` 可指向自然人，`brand_of` 可指向仍需追溯经营公司的主品牌。前三种参与相关主体的控制链检索；商标归属与经营控制分开解释，授权、生产和经销不构成控制。`category_exemptions` 仅可用于制度不适用或尚无相应期的官方中期材料，必须说明依据；不能豁免难取得的研报。
 
 旧配置缺少新增字段时只读补默认（评分关闭、范围审核为空、关键问题为空、来源选择使用模板预算），不自动重写文件。数据契约 1.0.0 的工作区可以继续使用。旧项目要重新声明完成或发布评分，应按当前规则复核。
 
@@ -48,7 +48,7 @@ python3 scripts/init_project.py --output /tmp/dd-brand --target "品牌名" --ta
 python3 scripts/search_plan.py --project /tmp/dd-example --output /tmp/dd-plan.json
 ```
 
-计划按优先级排列：未回答的关键问题、关键声明与开放缺口的核验、官网基础阅读（含网页存档）、品牌追溯（`brand_trace`，仅品牌目标）与品牌层信号（`brand_signal`）、管理层言行追踪（`guidance_tracking`，上市主体另含业绩说明会与互动平台）、年度收入披露挖掘与估算驱动数据（`revenue_disclosure`、`revenue_drivers`），然后是按问题、主体和地域选择的来源能力任务，最后才是按模块、别名和语言展开的候选关键词、研报滚动时间窗与事件后检索。品牌先确认经营主体，再以各主体法定名称生成营收任务。`revenue_disclosure` 对应“先穷尽披露”的渠道清单，`revenue_drivers` 依赖它，对应估算模型的输入来源，方法见[非上市公司年度收入估算](../references/revenue-estimation.md)。`deferred` 与 `not_applicable` 模块不生成候选关键词；没有问题信号的能力任务也同样跳过。所有任务都是 not_executed，不会写搜索日志；Agent 实际访问后另填 `search-log.csv`，发现新问题再更新计划。
+计划按优先级排列：未回答的关键问题、关键声明与开放缺口的核验、官网基础阅读（含网页存档）、品牌追溯（`brand_trace`，仅品牌目标）与品牌层信号（`brand_signal`）、管理层言行追踪（`guidance_tracking`，上市主体另含业绩说明会与互动平台）、年度收入披露挖掘与估算驱动数据（`revenue_disclosure`、`revenue_drivers`），然后是按问题、主体和地域选择的来源能力任务，最后才是按模块、别名和语言展开的候选关键词、研报滚动时间窗与事件后检索。品牌先确认经营主体，再以各主体法定名称生成营收任务。`revenue_disclosure` 对应“先穷尽披露”的渠道清单，`revenue_drivers` 依赖它，对应估算模型的输入来源。`deferred` 与 `not_applicable` 模块不生成候选关键词；没有问题信号的能力任务也同样跳过。所有任务都是 not_executed，不会写搜索日志；Agent 实际访问后另填 `search-log.csv`，发现新问题再更新计划。
 
 `source_selection` 可选。缺省时按辖区和问题自动选择，并使用模板里的预算：发现 3、深化 2、社交 2、能力任务合计 8。`profile` 可指定 `domestic_consumer`、`overseas_product`、`b2b_tech`、`listed_company` 或 `controversy`；`social` 为 auto/on/off。`include_capability_ids` 会额外列入并保持未执行，`exclude_capability_ids` 会移除。放不下的来源出现在计划的 `deferred`，不是已检索。目录核验日期不是本次访问。旧项目没有该字段时，读取会补上默认值且不改写文件。校验登记本身：
 
@@ -56,7 +56,7 @@ python3 scripts/search_plan.py --project /tmp/dd-example --output /tmp/dd-plan.j
 python3 scripts/source_registry.py --validate
 ```
 
-该命令只检查本地 JSON，不访问网络，也不表示所列来源当前可用。社交和评价的读取边界见[社交证据](../references/sources/social-evidence.md)。
+该命令校验本地 JSON。来源可用性以本次访问为准。社交和评价只按问题抽查公开或获授权的样本，并记录取样限制。
 
 ### 根据已有发现反查另一方
 
@@ -82,7 +82,7 @@ python3 scripts/search_plan.py --project /tmp/dd-example --follow-leads /tmp/lea
 
 ## 两期经营变动复算
 
-在要解释营收、毛利额或经营现金流变化时，按[经营拆解示例](../references/operating-drivers.md)准备两期同口径金额，在 `components` 中填互斥分项或可核实的量价。运行 `python3 scripts/operating_bridge.py --input bridge.json`。可用 `--output` 保存计算底稿；根据 `reconciled` 或 `partial` 选取能解释的贡献，保留尚未归属的差额。
+要解释营收、毛利额或经营现金流变化，先准备两期同口径金额，在 `components` 中填互斥分项或可核实的量价。运行 `python3 scripts/operating_bridge.py --input bridge.json`。可用 `--output` 保存计算底稿；根据 `reconciled` 或 `partial` 选取能解释的贡献，保留尚未归属的差额。
 
 ## 估算与三角验证
 
@@ -92,7 +92,7 @@ cp templates/estimate-input.json /tmp/dd-example/estimates/EST-01-营收.json
 python3 scripts/triangulate.py --input /tmp/dd-example/estimates/EST-01-营收.json --project /tmp/dd-example
 ```
 
-每种方法写公式（只允许输入名、数字、括号和 `+ - * /`）、可选的 `unit_factor`（结果单位换算）和 `model`（估算模型标签），以及每个输入的 low/base/high、单位、`basis`（evidence 或 assumption）、证据 ID 与理由。一个文件可写 1–10 种方法；估算营业收入的方法选择与行业适配见[非上市公司年度收入估算](../references/revenue-estimation.md)。脚本按区间运算得出各方法的上下限，判断方法是否独立（不共用证据，也不共用来源同源组），输出：
+每种方法写公式（只允许输入名、数字、括号和 `+ - * /`）、可选的 `unit_factor`（结果单位换算）和 `model`（估算模型标签），以及每个输入的 low/base/high、单位、`basis`（evidence 或 assumption）、证据 ID 与理由。一个文件可写 1–10 种方法，营业收入估算按目标行业选择有证据的驱动因素。脚本按区间运算得出各方法的上下限，判断方法是否独立（不共用证据，也不共用来源同源组），输出：
 
 - `status`：triangulated（已核对来源，至少两种独立方法且所有有证据方法无区间冲突）、divergent（存在有证据方法的区间冲突，不能取平均）或 insufficient（独立的有证据方法不足两种，或未提供项目核对来源）；
 - `overlap`、`envelope`、`backed_envelope`、全部独立组合、冲突方法、各方法区间与完整输入依据；
@@ -102,11 +102,11 @@ python3 scripts/triangulate.py --input /tmp/dd-example/estimates/EST-01-营收.j
 
 `model` 取值为 `disclosure`、`top_down`、`bottom_up`、`supply`、`headcount`、`expense`、`valuation`、`value_chain`、`comparable`、`regression`。其中 `valuation`（估值反推）只作数量级参照：脚本照常计算并在底稿列出，但不计入交叉验证，避免估值与收入互相印证。
 
-退出码 0 表示得到可用的估算结果，1 表示 insufficient，2 表示输入错误。`--project` 用于核对证据存在、同源组和关联声明。声明须为【推断】、estimate、numeric，且主体/范围一致、输入证据均通过带 `bridge` 的声明关联保留；期间、单位与原文含义仍需人工核对。未提供项目只试算，不宣称交叉印证。`check_report.py` 会检查 `estimates/` 下的全部文件，`build_report.py` 把估算汇总表、各方法的输入与依据写入底稿。方法与边界见[估算与三角验证](../references/estimation-triangulation.md)。
+退出码 0 表示得到可用的估算结果，1 表示 insufficient，2 表示输入错误。`--project` 用于核对证据存在、同源组和关联声明。声明须为【推断】、estimate、numeric，且主体/范围一致、输入证据均通过带 `bridge` 的声明关联保留；期间、单位与原文含义仍需人工核对。未提供项目只试算，不宣称交叉印证。`check_report.py` 会检查 `estimates/` 下的全部文件，`build_report.py` 把估算汇总表、各方法的输入与依据写入底稿。
 
 ## 台账维护
 
-无原始发布日期的来源可把 `published_date` 留空，在 `grade_reason` 说明未知及其时点限制；历史时点隔离与研报日期要求见[证据标准](../references/evidence-standard.md)。访问日不得替代发布日期。
+无原始发布日期的来源可把 `published_date` 留空，在 `grade_reason` 说明未知及其时点限制。访问日单独记录。历史研究中，发布和修订日均未知且在截止日后才取得的材料标为 `retrospective`。研报日期按原件发布或修订日核对。
 
 十三张CSV表头与规则在 [data-contract.json](../schemas/data-contract.json)。多值为 JSON 数组，CSV 负责引号转义；推荐 JSON 批量写入，避免手工引号错误。
 
@@ -192,12 +192,9 @@ python3 scripts/scoring.py --project /tmp/dd-example --output /tmp/dd-score.json
 
 ## HTML 主报告与独立底稿
 
-模块分析放在工作区 `modules/01-名称.md` 至 `18-名称.md`；同一编号只保留一个本次版本。主报告需要独立编辑：按[报告设计](../references/report-design.md)从模块和已核验台账中提炼读者问题、结论与图表，填入工作区 `report-content.json`（`version: "1.3"`）。其中 `type=revenue` 的年度收入披露块为必填：放在 `financial_performance` 解释所在的章节，逐个会计年度写出披露实数、企业自述或估算区间；营收估算文件须有 `metric_type=annual_revenue`、`currency`、有效 `claim_id` 和完整期间；旧文件可继续单独试算，重新构建时补齐。估算行的区间、中枢和置信度须与 `triangulate.py` 的结果一致，构建与检查时会自动核对。最近三个完整会计年度都没有数据时，`gap_id` 关联开放缺口并在 `note` 说明原因、影响与补证路径。字段见[内容契约](../schemas/report-content.schema.json)。
+模块分析放在工作区 `modules/01-名称.md` 至 `18-名称.md`；同一编号只保留一个本次版本。从模块和已核验台账中提炼读者问题、结论与图表，单独编辑工作区 `report-content.json`（`version: "1.3"`）。其中 `type=revenue` 的年度收入披露块为必填：放在 `financial_performance` 解释所在的章节，逐个会计年度写出披露实数、企业自述或估算区间；营收估算文件须有 `metric_type=annual_revenue`、`currency`、有效 `claim_id` 和完整期间；旧文件可继续单独试算，重新构建时补齐。估算行的区间、中枢和置信度须与 `triangulate.py` 的结果一致，构建与检查时会自动核对。最近三个完整会计年度都没有数据时，`gap_id` 关联开放缺口并在 `note` 说明原因、影响与补证路径。
 
-内容规则只在两处定义，本文件不再重复：
-
-- 字段、图表类型和每种内容块的约束见[内容契约](../schemas/report-content.schema.json)，可改写的结构见[内容模板](../templates/report-content.json)与[视觉配方](../references/visual-examples.json)。
-- 11 个理解主题、业务图、公司时间线、人物分章、图片、比较矩阵、品牌关系图与估算区间图的编排要求见[报告设计](../references/report-design.md)。
+按[内容模板](../templates/report-content.json)填写 11 个理解主题、业务图、公司时间线与有依据的人物、图片、比较矩阵。品牌关系图和营收估算区间图按适用情形编排。每种内容块的字段和图表类型由[内容契约](../schemas/report-content.schema.json)定义。
 
 ```bash
 python3 scripts/build_report.py \
@@ -218,9 +215,9 @@ python3 scripts/check_report.py \
   --mode completed
 ```
 
-构建生成离线 HTML（内联样式与图表）和同目录 `report-audit.md`；后者保留完整模块、关键问题、研究状态、估算底稿、台账及后续请求。HTML 保存底稿生成部分的校验值，人工复核可追加到该底稿文末。默认拒绝覆盖，`--overwrite` 将重建两份输出，重建前保留已有人工补记。生成不会自动升级配置完成状态；未编辑的模板不能生成主报告。单文件 HTML 中仍可能包含项目材料，分享范围由用户授权决定。
+构建生成离线 HTML（内联样式与图表）和同目录 `report-audit.md`；后者保留完整模块、关键问题、研究状态、估算底稿、台账及后续请求。HTML 保存底稿生成部分的校验值，人工复核可追加到该底稿文末。默认拒绝覆盖，`--overwrite` 将重建两份输出。运行前自行另存已有人工补记，需要时再追加到新底稿末尾。生成不会自动升级配置完成状态；未编辑的模板不能生成主报告。单文件 HTML 中仍可能包含项目材料，分享范围由用户授权决定。
 
-检查输出区分 `errors`、`warnings`、`manual_review`，并附 `visual_review`、`brand_resolution`（品牌目标）、`revenue_disclosure`（年度收入披露的状态、主体、口径与最近披露年度）与 `key_questions` 状态。检查同时校验工作区 `estimates/` 下的全部估算文件。完成态另要求年度收入已披露；未能披露时保持 `limited`，详见[质量门槛](../references/quality-gates.md)。
+检查输出区分 `errors`、`warnings`、`manual_review`，并附 `visual_review`、`brand_resolution`（品牌目标）、`revenue_disclosure`（年度收入披露的状态、主体、口径与最近披露年度）与 `key_questions` 状态。检查同时校验工作区 `estimates/` 下的全部估算文件。完成态另要求年度收入已披露；未能披露时保持 `limited`。
 
 ### 旧 HTML 内容迁移
 

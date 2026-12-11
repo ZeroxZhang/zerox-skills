@@ -36,7 +36,7 @@
 | `manufacturer` | 生产或代工方 | 否 |
 | `distributor` | 经销或代理方 | 否 |
 
-经营主体确定后，继续用 `control` 等关系向上追溯到实际控制人和集团；若集团上市，按[模块18](modules/18-listed-company-research.md)执行研报流程。不同渠道指向不同主体时，登记 `conflict-register`，先查是否为集团内分工、授权或历史变更，再判断。
+经营主体确定后，继续用 `control` 等关系向上追溯到实际控制人和集团；若集团上市且控制经营主体，启动上市研报检索、全文阅读和覆盖核验。不同渠道指向不同主体时，登记 `conflict-register`，先查是否为集团内分工、授权或历史变更，再判断。
 
 关系已标 `verified` 但任一端身份仍为 `pending/ambiguous`，不能据此宣称已查明品牌背后的主体。自然人可以通过 `trademark_holder` 持有商标、通过 `control` 控制经营公司；其本人不是品牌经营公司，不用 `operator` 或 `brand_of` 替代公司建档。子品牌与主品牌关系、权利与控制关系都按有效日期核验，不允许形成生效的循环关系。
 
@@ -53,8 +53,8 @@
 
 - `identity` 主题先说明“这个品牌属于谁”：经营主体、商标权利人、所属集团及三者关系，再讲品牌本身。
 - 至少一幅 `purpose=ownership` 的关系图（`diagram`）展示品牌与各主体的关系；方向与关系都要有依据，未核实的关系用 `unknown` 并在图注说明。
-- 财务数字逐项标明属于品牌、经营主体还是集团（`scope=brand / standalone / consolidated / segment`）。品牌层只有零售额或 GMV 时，按[估算与三角验证](estimation-triangulation.md)处理，不能写成公司收入。
-- 品牌层信号（认知、口碑、价格、内容）放在营销与竞争相关章节，按[模块09](modules/09-commercial-dd.md)的品牌健康检查执行。
+- 财务数字逐项标明属于品牌、经营主体还是集团（`scope=brand / standalone / consolidated / segment`）。品牌层只有零售额或 GMV 时，只作多方法估算的输入，不能写成公司收入。
+- 品牌层信号（认知、口碑、价格、内容）放在营销与竞争相关章节，检查关注度趋势、口碑样本和价格带。
 
 ## 6. 何时停下
 

@@ -48,6 +48,6 @@
 python3 scripts/operating_bridge.py --input bridge.json
 ```
 
-总收入增加 31。产品的数量、净价、交互分别贡献 +20、+10、+2，售后服务贡献 −6，合计已解释 +26，余下 +5 待查。可追查未列业务或确认调整，取得分项前保留“未归属”。以 [waterfall 图](report-design.md) 展示时可列起点、上述变化、余差和终点，写明余差由两期总额倒算。
+总收入增加 31。产品的数量、净价、交互分别贡献 +20、+10、+2，售后服务贡献 −6，合计已解释 +26，余下 +5 待查。可追查未列业务或确认调整，取得分项前保留“未归属”。以 `waterfall` 图 展示时可列起点、上述变化、余差和终点，写明余差由两期总额倒算。
 
-JSON 输出金额为十进制字符串，未知为 `null`。`known_contribution` 只累计可计算项，全部未知时为 `null`。`unexplained_change` 是总变动减去已知贡献，缺任一期总额时为 `null`。`unallocated_by_period` 按各期已知金额单独核对；若两期可用分项不同，两个余额不可直接相减充当变化归因。`reconciled` 表示两期金额和期间变化都对上且分项可计算；否则返回 `partial` 和仍可获得的结果。范围、上下界和纯假设留在单独的[估算底稿](estimation-triangulation.md)，不要把区间中点当成观测值传入。
+JSON 输出金额为十进制字符串，未知为 `null`。`known_contribution` 只累计可计算项，全部未知时为 `null`。`unexplained_change` 是总变动减去已知贡献，缺任一期总额时为 `null`。`unallocated_by_period` 按各期已知金额单独核对；若两期可用分项不同，两个余额不可直接相减充当变化归因。`reconciled` 表示两期金额和期间变化都对上且分项可计算；否则返回 `partial` 和仍可获得的结果。范围、上下界和纯假设留在单独的估算底稿，不要把区间中点当成观测值传入。
