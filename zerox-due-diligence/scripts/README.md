@@ -16,6 +16,9 @@ python3 scripts/decision_options.py --input options.json --output decision-at-cu
 
 现金重建和行动比较均从对应的 JSON 示例起步，逐项填写同一主体、期间和单位下有依据的数据。要从当期经营现金核至期末余额，在财务输入中加入 `cash_rollforward`。把计算结果保存到项目工作区，后续证据与当时的决策分别留档。
 
+- [现金重建示例](../references/economic-reconstruction.md)并列已识别扩张可容纳的维持投入与扣除全部购建、其他必付款后的余缺。两项覆盖的支出不同。
+- [行动比较示例](../references/decision-tests.md)的 `role` 填专项目的编码，采购用 `supplier`。收益齐全时可看 `stress_test` 的保底收益和最大后悔值。两种情景可直接看 `probability_frontier` 的最优区间和精确切换点，先验未知填 `null`。有适用概率时再看期望收益、信号后的 `posterior_by_outcome` 和补证净价值。
+
 ## 工作区与配置
 
 ```bash
@@ -43,6 +46,8 @@ python3 scripts/init_project.py --output /tmp/dd-brand --target "品牌名" --ta
 `completion_review` 默认 null；结束范围时填写 `scope`（与用户约定的范围）、`key_claim_ids`（实际采用的关键结论）、`gap_assessments` 和带时区的 `reviewed_at`。每个开放缺口对应一项 `{gap_id, impact, disposition}`；`disposition` 为 non_blocking（不妨碍范围）、limits_conclusion（限制非核心结论）或 blocks_completion（阻断核心问题）。关键结论须有已核验的依据；缺口、重大冲突、必要检索未执行不能靠状态改写消失。未知妨碍核心问题时保持 limited，不事后缩小范围绕过。语义充分性仍需分析者复核。
 
 ## 检索计划
+
+地域优先取项目 `geography`，留空再取目标实体登记地域。中国内地支持 China、CN 和中文写法，香港、澳门单独识别。多地经营时显式列出各适用辖区。
 
 ```bash
 python3 scripts/search_plan.py --project /tmp/dd-example --output /tmp/dd-plan.json
@@ -78,6 +83,8 @@ python3 scripts/search_plan.py --project /tmp/dd-example --follow-leads /tmp/lea
 
 当问题取决于特定交易事件，线索可写 `wanted_event`，登记新原件后再写 `observed_event`。支持 `contract` 签约、`shipment` 发货、`receipt` 收货、`acceptance` 验收、`payment` 回款、`sell_through` 终端售出。例如目标是回款而独立原件只证实发货，哪怕 `finding=execution`，仍会查到账与订单核销。经销商入库而待核终端售出时，继续查按 SKU 的终端净销售及退货。按原件核对真实事件日期，预付款可能先于发运。
 
+预测、估算、意见和来源待验真的记录不能终止履约核查。基准日后才取得且无法证明当时可得的文件留作回溯材料。
+
 实际查过后，在同一条线索中补 `search_id` 并重跑。日志未命中或受限时，计划换到另一形成路径；命中但尚未形成证据时，先列出待阅读的来源。读过原文并登记证据后，再加 `result_evidence_id` 和 `finding`。后者由研究员按原文判读，可选 `commitment`（承诺/安排）、`execution`（对应环节的实际履行）、`conflict`（记录矛盾）、`inconclusive`（未区分两种解释）。例如本项目的 `Q-0004` 若只找到了框架协议，关联其新证据并填 `finding: "commitment"`，计划会按标段去找验收或结算记录。若新证据为转载，优先找独立形成的记录。校对两次材料的主体、标识、范围和年份，再将结果写回原声明与缺口；需要沿新项目号追查时，以新证据开启下一条线索。
 
 ## 两期经营变动复算
@@ -92,10 +99,13 @@ cp templates/estimate-input.json /tmp/dd-example/estimates/EST-01-营收.json
 python3 scripts/triangulate.py --input /tmp/dd-example/estimates/EST-01-营收.json --project /tmp/dd-example
 ```
 
-每种方法写公式（只允许输入名、数字、括号和 `+ - * /`）、可选的 `unit_factor`（结果单位换算）和 `model`（估算模型标签），以及每个输入的 low/base/high、单位、`basis`（evidence 或 assumption）、证据 ID 与理由。一个文件可写 1–10 种方法，营业收入估算按目标行业选择有证据的驱动因素。脚本按区间运算得出各方法的上下限，判断方法是否独立（不共用证据，也不共用来源同源组），输出：
+每种方法写公式（只允许输入名、数字、括号和 `+ - * /`）、可选的 `unit_factor`（结果单位换算）和 `model`（估算模型标签），以及每个输入的 low/base/high、单位、`basis`（evidence 或 assumption）、证据 ID 与理由。一个文件可写 1–10 种方法。共用样本或关键假设时，给相关方法填写相同的 `dependency_groups` 标识，例如 `["旗舰店样本2025"]`。证据、转载链同源组或已登记依赖重合的方法不能相互印证。参与印证的证据输入与声明用 `supports` 和 `bridge` 关联。
+
+脚本输出以下结果。
 
 - `status`：triangulated（已核对来源，至少两种独立方法且所有有证据方法无区间冲突）、divergent（存在有证据方法的区间冲突，不能取平均）或 insufficient（独立的有证据方法不足两种，或未提供项目核对来源）；
 - `overlap`、`envelope`、`backed_envelope`、全部独立组合、冲突方法、各方法区间与完整输入依据；
+- `methods[].sensitivity` 固定其他输入，列出单项在低、基准、高三点的结果极差 `swing`，用于选择下一份原件。需联合变化的输入另做情景。
 - `central`：独立方法重叠区间的中点，只作阅读锚点；方法分歧或独立方法不足时为空；
 - `confidence` 与 `confidence_basis`：高、中、低三级。按独立组分别评定，取最低等级。高需要有披露锚定方法（`model=disclosure` 且 `anchor_evidence_id` 经核对）参与交叉验证、至少两种独立方法且方法中点最大偏差不超过 15%；中需要至少两种独立方法、偏差不超过 30%，并且有披露锚定或独立方法达到三种；其余为低；
 - `presentation`：证据与独立性足够时提供可放入 `report-content.json` 的 `range` 区间图（`kind=estimate`）；insufficient 时为空。
@@ -159,26 +169,26 @@ python3 scripts/evidence_ledger.py --project /tmp/dd-example export --output /tm
 python3 scripts/financial_ratios.py --input /tmp/dd-example/financial-input.json --output /tmp/dd-financial.json
 ```
 
-先填写主体、范围、日期/天数、币种/单位、会计政策、实际预测、审计属性、来源和 `values`。每个非空数值在 `input_evidence` 中给证据ID数组。
+先填写主体、范围、日期/天数、币种/单位、会计政策、实际预测、审计属性、来源和 `values`。每个非空数值在 `input_evidence` 中给证据 ID 数组。实际金额引用的定量来源尚未验真时，项目草稿检查会提示，正式验收会报错。多条金额共同支持一个值时仍需人工核算。
 
 支持的 `values`：
 
 | 类别 | 字段 |
 | --- | --- |
-| 收入利润现金 | revenue、cost、net_profit、operating_cashflow、capex |
+| 收入利润现金 | revenue、cost、operating_profit、net_profit、operating_cashflow、capex |
 | 流动与速动 | current_assets、current_liabilities、inventory、prepayments |
 | 平均资产权益 | assets_begin/end、equity_begin/end |
 | 周转 | receivables_begin/end、inventory_begin/end、payables_begin/end、credit_sales、purchases |
 | 跑道 | available_cash、monthly_net_burn |
 | 补充债务资产输入 | total_debt、total_assets（保留输入，当前不单列杠杆指标） |
 
-`prior` 是同结构上期对象或 null；增速实现同季同长度的实际同比，主体/范围/币种/单位/会计政策必须一致。季度比较或口径桥接另列分析底稿。
+`prior` 是同结构上期对象或 null。实际同比须相邻年度、起止月日相同（允许二月末闰日差），主体、范围、币种、单位、会计政策一致。52/53 周财年等非同日比较另附调节说明。阈值按未舍入数值严格比较。`operating_profit` 可算营业利润率。收入为估算时不算毛利率、营业利润率或净利率。
 
 默认需平均余额。`options.allow_end_balance=true`、`allow_revenue_proxy=true`、`allow_cost_proxy=true` 分别显式允许期末余额、营收代赊销、成本代采购近似；输出保留标记。`quick_deductions` 默认 inventory/prepayments，缺失不会补零。
 
 `capex_sign` 明确 positive_outflow 或 negative_outflow；简化自由现金流不冒充 FCFF/FCFE。跑道须给 `cash_burn_basis`，明确可用现金已剔除受限资金、历史/前瞻消耗定义、是否包括必要资本开支/偿债/已承诺支出。零现金可以得到零月，非正消耗不计算永久期限。
 
-`thresholds` 数组每项为 `{metric, operator: "lt"或"gt", value, scope, source}`，输出只是适用范围明确的核查线索。单独计算不验证证据ID真实存在；项目报告检查会核对引用。
+`thresholds` 数组每项为 `{metric, operator: "lt"或"gt", value, scope, source}`，输出作为核查线索。单独计算不验证证据 ID。项目检查会复核来源清单、时点和实际金额的口径。单条直接收入、成本、营业利润、净利润或经营现金流金额须与证据及期间相符。可补充合同等定性解释。多项加总、净额和调整由研究者逐项核查。
 
 ## 评分
 
@@ -218,6 +228,12 @@ python3 scripts/check_report.py \
 构建生成离线 HTML（内联样式与图表）和同目录 `report-audit.md`；后者保留完整模块、关键问题、研究状态、估算底稿、台账及后续请求。HTML 保存底稿生成部分的校验值，人工复核可追加到该底稿文末。默认拒绝覆盖，`--overwrite` 将重建两份输出。运行前自行另存已有人工补记，需要时再追加到新底稿末尾。生成不会自动升级配置完成状态；未编辑的模板不能生成主报告。单文件 HTML 中仍可能包含项目材料，分享范围由用户授权决定。
 
 检查输出区分 `errors`、`warnings`、`manual_review`，并附 `visual_review`、`brand_resolution`（品牌目标）、`revenue_disclosure`（年度收入披露的状态、主体、口径与最近披露年度）与 `key_questions` 状态。检查同时校验工作区 `estimates/` 下的全部估算文件。完成态另要求年度收入已披露；未能披露时保持 `limited`。
+
+### 交付前核对
+
+新构建还会记录 `audit_snapshot.inputs_sha256`，涵盖配置、台账、模块、估算、财务输入、资料请求及访谈提纲。检查时若发现变更，先复核结论再重新构建。原件内容、未采用的阅读稿版本和人工补记不在此校验范围。核对 `key_questions` 各题下的声明、支持、反驳、开放冲突及缺口 ID，补齐反证处理理由。只有状态为 `complete` 的 HTML 配对底稿才能通过完成态检查。
+
+配置已声明完成时，`build_report.py` 在临时目录先执行完成态预检，未通过则不写入最终文件。研究仍受限时按实际情况以 `limited` 交付，并保留缺口。
 
 ### 旧 HTML 内容迁移
 

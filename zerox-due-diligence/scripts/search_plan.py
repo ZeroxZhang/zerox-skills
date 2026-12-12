@@ -334,11 +334,12 @@ def plan(cfg, data):
                           "source": "原始发布机构→用户授权终端→合法公开平台", "language": "zh/en",
                           "from": start, "to": cfg["as_of_date"], "status": "not_executed",
                           "goal": "先近后远；取得最新相关全文并阅读；旧全文不得取代最新发现"})
-    for word in cfg["industry_keywords"]:
-        tasks.append({"task_type": "keyword_candidate", "module": "04",
-                      "query": f'{word} 行业深度 供需 价格 竞争 industry outlook',
-                      "source": "统计机构/行业协会/券商研究", "to": cfg["as_of_date"], "status": "not_executed",
-                      "goal": "候选查询，按实际细分市场和关键问题选择，不要求逐词执行"})
+    if cfg["module_scope"]["04"]["status"] not in ("not_applicable", "deferred"):
+        for word in cfg["industry_keywords"]:
+            tasks.append({"task_type": "keyword_candidate", "module": "04",
+                          "query": f'{word} 行业深度 供需 价格 竞争 industry outlook',
+                          "source": "统计机构/行业协会/券商研究", "to": cfg["as_of_date"], "status": "not_executed",
+                          "goal": "候选查询，按实际细分市场和关键问题选择，不要求逐词执行"})
     for event in project_events(cfg, data):
         tasks.append({"module": "18", "query": f'{names[event["entity_id"]]} {event["description"]} 事件点评',
                       "from": event["date"], "to": cfg["as_of_date"], "status": "not_executed",

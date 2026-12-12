@@ -1,17 +1,32 @@
 """按主体、期间和会计口径计算指标；缺失与不适用返回明确原因。"""
 import argparse
+import calendar
 import math
+from fractions import Fraction
 
 from common import CONTRACT, cli, emit, fail, finite, iso_date, load_json
 
 
 METRICS = {
-    "revenue", "cost", "net_profit", "operating_cashflow", "current_assets", "current_liabilities",
+    "revenue", "cost", "operating_profit", "net_profit", "operating_cashflow", "current_assets", "current_liabilities",
     "inventory", "prepayments", "assets_begin", "assets_end", "equity_begin", "equity_end",
     "receivables_begin", "receivables_end", "inventory_begin", "inventory_end",
     "payables_begin", "payables_end", "credit_sales", "purchases", "capex",
     "available_cash", "monthly_net_burn", "total_debt", "total_assets",
 }
+
+
+def same_period_last_year(current, prior):
+    """仅自动对比相邻年度同一期间，接受闰年二月末的自然日差。"""
+    start, end = iso_date(current["period_start"]), iso_date(current["period_end"])
+    prev_start, prev_end = iso_date(prior["period_start"]), iso_date(prior["period_end"])
+    if prev_end >= start or start.year != prev_start.year + 1 or end.year != prev_end.year + 1:
+        return False
+    if (start.month, start.day) != (prev_start.month, prev_start.day) or end.month != prev_end.month:
+        return False
+    return end.day == prev_end.day or all(
+        day.day == calendar.monthrange(day.year, day.month)[1] for day in (end, prev_end)
+    )
 
 
 def validate_input(data):
@@ -22,6 +37,9 @@ def validate_input(data):
     for key in required:
         if key not in data or data[key] is None or data[key] == "" or data[key] == []:
             fail(f"财务口径必填：{key}")
+    for key in ("entity_id", "currency", "unit", "accounting_basis"):
+        if not isinstance(data[key], str) or not data[key].strip():
+            fail(f"{key} 须为非空文字")
     if data["scope"] not in ("consolidated", "standalone", "segment"):
         fail("财务范围必须为 consolidated/standalone/segment")
     if data["attribute"] not in CONTRACT["enums"]["attribute"][:3]:
@@ -38,17 +56,20 @@ def validate_input(data):
         fail("values/input_evidence 必须为对象")
     if set(data["values"]) - METRICS:
         fail(f"未知财务字段：{sorted(set(data['values']) - METRICS)}")
+    for key, refs in data["input_evidence"].items():
+        if not isinstance(refs, list) or not all(isinstance(x, str) and x.strip() for x in refs):
+            fail(f"{key} 输入证据须为 ID 数组")
     for key, value in data["values"].items():
         if value is not None:
             finite(value, key)
-            refs = data["input_evidence"].get(key)
-            if not isinstance(refs, list) or not refs or not all(isinstance(x, str) and x for x in refs):
+            if not data["input_evidence"].get(key):
                 fail(f"{key} 缺少输入证据 ID 数组")
 
 
 def calculate(data):
     validate_input(data)
-    values = data["values"]
+    # 按输入的十进制值计算，先精确比较阈值，再转为可序列化的结果。
+    values = {k: None if v is None else Fraction(str(v)) for k, v in data["values"].items()}
     options = {"allow_end_balance": False, "allow_revenue_proxy": False, "allow_cost_proxy": False,
                "quick_deductions": ["inventory", "prepayments"], "near_zero_profit": 0.01,
                "capex_sign": "positive_outflow"}
@@ -65,22 +86,24 @@ def calculate(data):
     if options["near_zero_profit"] < 0:
         fail("近零阈值不得为负")
     deductions = options["quick_deductions"]
-    if not isinstance(deductions, list) or not deductions or len(set(deductions)) != len(deductions) or any(k not in ("inventory", "prepayments") for k in deductions):
+    if (not isinstance(deductions, list) or not deductions
+            or any(k not in ("inventory", "prepayments") for k in deductions)
+            or len(set(deductions)) != len(deductions)):
         fail("速动扣除项需非空、无重复，并属于 inventory/prepayments")
     results = {}
 
     def output(name, value, formula, keys, reason=None, approximate=False, status=None, extra_evidence=None):
-        if value is not None and not math.isfinite(value):
-            fail(f"{name} 计算结果超出有限数值范围")
         results[name] = {
             "value": value, "status": status or ("missing" if value is None else "approximate" if approximate else "calculated"),
-            "formula": formula, "inputs": {k: values.get(k) for k in keys},
+            "formula": formula, "inputs": {k: data["values"].get(k) for k in keys},
             "evidence_ids": list(dict.fromkeys([x for k in keys for x in data["input_evidence"].get(k, [])] + (extra_evidence or []))),
             "reason": reason, "attribute": data["attribute"], "applicability": data["scope"],
         }
 
     def ratio(name, numerator, denominator, keys, formula, multiplier=1, note=None, approx=False):
-        if numerator is None or denominator is None:
+        if name in ("gross_margin", "operating_margin", "net_margin") and data["attribute"] == "estimate":
+            output(name, None, formula, keys, "估算收入不用于计算利润率，需取得同口径报表", status="not_applicable")
+        elif numerator is None or denominator is None:
             output(name, None, formula, keys, "输入缺失；不得用 0 或行业均值替代")
         elif denominator <= 0:
             output(name, None, formula, keys, "分母为零或负数，常规比率不适用", status="not_applicable")
@@ -98,6 +121,7 @@ def calculate(data):
     revenue, cost = values.get("revenue"), values.get("cost")
     margin = revenue - cost if revenue is not None and cost is not None else None
     ratio("gross_margin", margin, revenue, ["revenue", "cost"], "(收入−成本)/收入")
+    ratio("operating_margin", values.get("operating_profit"), revenue, ["operating_profit", "revenue"], "营业利润/收入")
     ratio("net_margin", values.get("net_profit"), revenue, ["net_profit", "revenue"], "净利润/收入")
     ratio("current_ratio", values.get("current_assets"), values.get("current_liabilities"),
           ["current_assets", "current_liabilities"], "流动资产/流动负债")
@@ -123,15 +147,16 @@ def calculate(data):
             notes.append(f"缺少 {preferred}，显式使用 {proxy} 近似")
         ratio(name, balance, denom, [prefix + "_begin", prefix + "_end", used],
               f"平均{prefix}/{used}×实际期间天数({data['days']})",
-              multiplier=data["days"], note="；".join(notes) or None, approx=approx)
-    days_values = [results[k]["value"] for k in ("receivable_days", "inventory_days", "payable_days")]
+              multiplier=int(data["days"]), note="；".join(notes) or None, approx=approx)
+    turnover = [results[k] for k in ("receivable_days", "inventory_days", "payable_days")]
+    days_values = [metric["value"] for metric in turnover]
     ccc = None if any(x is None for x in days_values) else days_values[0] + days_values[1] - days_values[2]
     output("cash_conversion_cycle", ccc, "应收天数+存货天数−应付天数",
-           ["receivables_begin", "receivables_end", "inventory_begin", "inventory_end", "payables_begin", "payables_end", "credit_sales", "purchases", "revenue", "cost"],
+           list(dict.fromkeys(key for metric in turnover for key in metric["inputs"])),
            "子指标缺失则不计算；保留各项近似条件",
-           any(results[k]["status"] == "approximate" for k in ("receivable_days", "inventory_days", "payable_days")))
+           any(metric["status"] == "approximate" for metric in turnover))
     profit = values.get("net_profit")
-    if profit is not None and profit <= options["near_zero_profit"]:
+    if profit is not None and profit <= Fraction(str(options["near_zero_profit"])):
         output("cash_profit_ratio", None, "经营现金流/净利润", ["operating_cashflow", "net_profit"],
                "净利润为负或接近零，不能作常规利润质量结论", status="not_applicable")
     else:
@@ -174,23 +199,21 @@ def calculate(data):
     else:
         validate_input(prior)
         comparable = all(data[k] == prior[k] for k in ("entity_id", "scope", "currency", "unit", "accounting_basis"))
-        current_duration = data["days"]
-        comparable = comparable and abs(current_duration - prior["days"]) <= 1
-        comparable = comparable and prior["period_end"] < data["period_start"]
-        comparable = comparable and data["period_start"][5:] == prior["period_start"][5:] and data["period_end"][5:] == prior["period_end"][5:]
+        comparable = comparable and same_period_last_year(data, prior)
         previous = prior["values"].get("revenue")
         refs = prior["input_evidence"].get("revenue", [])
         if not comparable or data["attribute"] != "actual" or prior["attribute"] != "actual":
             output("revenue_growth", None, "可比较当期实际收入/上期实际收入−1", ["revenue"],
-                   "主体/期间/单位/实际属性不可比；本脚本仅计算同季同长度的同比")
+                   "须为相邻年度同一期间的实际收入，且主体、范围、币种、单位及会计口径一致")
         elif revenue is None or previous is None:
             output("revenue_growth", None, "当期收入/上期收入−1", ["revenue"], "当期或上期收入缺失")
         elif previous <= 0:
             output("revenue_growth", None, "当期收入/上期收入−1", ["revenue"],
                    "上期收入为零或负数，普通增长率无意义；可单列绝对变化", status="not_applicable")
         else:
-            output("revenue_growth", revenue / previous - 1, "当期收入/上期收入−1", ["revenue"],
+            output("revenue_growth", revenue / Fraction(str(previous)) - 1, "当期收入/上期收入−1", ["revenue"],
                    extra_evidence=refs)
+        results["revenue_growth"]["prior_period"] = [prior["period_start"], prior["period_end"]]
         results["revenue_growth"]["prior_revenue"] = previous
         results["revenue_growth"]["prior_evidence_ids"] = refs
     alerts = []
@@ -200,14 +223,27 @@ def calculate(data):
     for threshold in thresholds:
         if not isinstance(threshold, dict) or not all(k in threshold for k in ("metric", "operator", "value", "scope", "source")):
             fail("预警阈值需 metric/operator/value/scope/source")
-        if threshold["metric"] not in results or threshold["operator"] not in ("lt", "gt"):
+        if (not isinstance(threshold["metric"], str) or threshold["metric"] not in results
+                or threshold["operator"] not in ("lt", "gt")):
             fail("未知预警指标或运算符")
-        limit = finite(threshold["value"], "预警阈值")
+        finite(threshold["value"], "预警阈值")
+        limit = Fraction(str(threshold["value"]))
         if not threshold["scope"] or not threshold["source"]:
             fail("阈值需注明行业/阶段/口径适用范围和来源")
         value = results[threshold["metric"]]["value"]
         if value is not None and ((threshold["operator"] == "lt" and value < limit) or (threshold["operator"] == "gt" and value > limit)):
-            alerts.append({**threshold, "observed": value, "meaning": "核查线索，需人工确认适用性；不自动认定舞弊、破产或禁止交易"})
+            alerts.append({**threshold, "meaning": "核查线索，需人工确认适用性；不自动认定舞弊、破产或禁止交易"})
+    for name, metric in results.items():
+        value = metric["value"]
+        if value is not None:
+            try:
+                metric["value"] = value.numerator if value.denominator == 1 else float(value)
+                if not math.isfinite(metric["value"]) or (value and metric["value"] == 0):
+                    fail(f"{name} 计算结果超出有限数值范围")
+            except OverflowError:
+                fail(f"{name} 计算结果超出有限数值范围")
+    for alert in alerts:
+        alert["observed"] = results[alert["metric"]]["value"]
     return {"context": {k: data[k] for k in ("entity_id", "scope", "period_start", "period_end", "days", "currency", "unit", "accounting_basis", "attribute", "audited", "source_ids")},
             "metrics": results, "alerts": alerts,
             "limitations": "计算不验证原始财务真实性；证据 ID 应在项目校验时另行核对。"}

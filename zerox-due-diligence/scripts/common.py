@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import csv
+import hashlib
 import io
 import json
 import math
@@ -370,6 +371,17 @@ def read_project(project):
     return load_config(project), {table: read_table(project, table) for table in CONTRACT["tables"]}
 
 
+def inputs_digest(project, cfg, data):
+    """把两份输出绑定到本次研究输入。忽略工作区路径和文本换行习惯。"""
+    root = Path(project)
+    files = {}
+    for pattern in ("modules/*.md", "estimates/*.json", "financial-input.json", "request-list.md", "interview-outline.md"):
+        for path in root.glob(pattern):
+            files[path.relative_to(root).as_posix()] = path.read_text(encoding="utf-8-sig")
+    payload = json.dumps([cfg, data, files], ensure_ascii=False, sort_keys=True, allow_nan=False)
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
 def indices(data):
     return {table: {r[CONTRACT["tables"][table]["primary_key"]]: r for r in rows}
             for table, rows in data.items()}
@@ -408,6 +420,20 @@ def structural_errors(data, cfg=None):
     return errors
 
 
+def source_issue(source, as_of=None):
+    """返回来源不能支持时点判断的原因。资料时点和真实性判读是两件事。"""
+    if not source:
+        return "来源不存在"
+    if source.get("time_scope") == "retrospective":
+        return "事后资料不得用于基准日判断"
+    available = source.get("revised_date") or source.get("published_date") or source.get("accessed_date")
+    if as_of and available and available > as_of:
+        return "资料在基准日后才可得"
+    if source.get("access_status") in ("metadata_only", "access_blocked", "unreadable"):
+        return "不可读来源不能形成正文证据"
+    return None
+
+
 def edge_active(edge, when):
     """筛选当时有效或尚不能排除的线索；缺起日仅保留 pending 边，调用方仍须核实。"""
     if edge["state"] == "proposed" or (edge["effective_to"] and when >= edge["effective_to"]):
@@ -415,6 +441,10 @@ def edge_active(edge, when):
     if edge["effective_from"] is None:
         return edge["verification"] == "pending"
     return edge["effective_from"] <= when
+
+
+def unconfirmed_edge(edge):
+    return edge["verification"] != "verified" or (edge["state"] == "historical" and not edge["effective_to"])
 
 
 def brand_resolution(cfg, data, brand_id=None):
@@ -434,7 +464,7 @@ def brand_resolution(cfg, data, brand_id=None):
                     or not edge_active(edge, cfg["as_of_date"])):
                 continue
             parent = edge["parent_id"]
-            if (edge["verification"] != "verified"
+            if (unconfirmed_edge(edge)
                     or entities.get(parent, {}).get("identity_status") != "resolved"
                     or entities.get(brand, {}).get("identity_status") != "resolved"):
                 found["unverified_relations"].append(edge["relation_id"])
@@ -481,7 +511,7 @@ def listed_entities(cfg, data):
                 continue
             if not edge_active(edge, when):
                 continue
-            if edge["verification"] != "verified":
+            if unconfirmed_edge(edge):
                 pending = True
                 continue
             todo.append(edge["parent_id"])
@@ -495,8 +525,10 @@ def listed_entities(cfg, data):
 def project_events(cfg, data):
     """补充台账已知的新财报事件，不替代分析者识别其他重大事件。"""
     events = list(cfg["events"])
+    sources = indices(data)["source-register"]
     reports = [r for r in data["research-register"] if r["report_date"] <= cfg["as_of_date"]
-               and r["relevance"] != "excluded"]
+               and r["relevance"] != "excluded"
+               and sources.get(r["source_id"], {}).get("time_scope") == "as_of"]
     for official in reports:
         if not set(official["categories"]) & {"official_annual", "official_interim", "official_event"}:
             continue
@@ -545,8 +577,12 @@ def candidates(coverage, data, as_of):
     return sorted(rows, key=lambda r: (r["report_date"], r["research_id"]), reverse=True)
 
 
-def has_search_hit(row, idx):
-    return any(idx["search-log"].get(qid, {}).get("status") == "found" for qid in row["search_ids"] or [])
+def missing_search_hits(row, idx, reports):
+    """一次检索可命中多份报告。每份同日最新材料也须能回溯到实际命中的日志。"""
+    logs = [idx["search-log"].get(qid, {}) for qid in row["search_ids"] or []]
+    hits = {sid for log in logs if log.get("status") == "found" for sid in log.get("source_ids") or []}
+    latest = {r["source_id"] for r in reports if r["report_date"] == reports[0]["report_date"]}
+    return sorted(latest - hits)
 
 
 def coverage_state(row, data, cfg):
@@ -561,13 +597,13 @@ def coverage_state(row, data, cfg):
     complete = all(r["access_status"] == "full_text" and r["reading_status"] == "analyzed"
                    and r["relevance"] == "direct" for r in latest)
     events = {e["date"] for e in project_events(cfg, data)}
-    covered_events = set().union(*(set(r["event_dates"] or []) for r in latest))
+    covered_events = {d for r in latest for d in r["event_dates"] or [] if d <= r["report_date"]}
     # 框架与历史年报不要求重写；事件专门项负责覆盖新事件。
     event_ok = row["category"] not in ("event_update", "official_event") or events <= covered_events
     idx = indices(data)
     gap = idx["gap-register"].get(row["gap_id"])
     complete = (complete and event_ok and row["search_status"] == "found"
-                and has_search_hit(row, idx) and bool(row["latestness_checked_at"])
+                and not missing_search_hits(row, idx, latest) and bool(row["latestness_checked_at"])
                 and row["event_coverage"] in ("covered", "not_applicable")
                 and (not gap or gap["status"] == "closed"))
     return "complete" if complete else "partial" if any_read else "incomplete"
@@ -590,13 +626,70 @@ def research_gate(cfg, data):
     return "incomplete"
 
 
+def question_evidence(cfg, data):
+    """按提问回查已有记录。只沿显式关联归集，不把引用数折算为置信度。"""
+    result = []
+    for question in cfg["key_questions"]:
+        ids = set(question["claim_ids"])
+        links = [r for r in data["claim-evidence"] if r["claim_id"] in ids]
+        gaps = sorted((r for r in data["gap-register"] if r["status"] == "open"
+                       and ids.intersection(r["affected_claims"] or [])),
+                      key=lambda r: (r["priority"], r["gap_id"]))
+        result.append({
+            **question,
+            **{relation: sorted({r["evidence_id"] for r in links if r["relation"] == relation})
+               for relation in ("supports", "contradicts")},
+            "open_conflicts": [r["conflict_id"] for r in data["conflict-register"]
+                               if r["status"] == "open" and ids.intersection(r["claim_ids"])],
+            "open_gaps": [r["gap_id"] for r in gaps],
+        })
+    return result
+
+
+def decision_evidence_errors(cfg, data):
+    """核对确认身份、控制和关键结论时真正采信的原件。允许在台账中单独保留背景线索。"""
+    idx = indices(data)
+    errors = []
+
+    def check(label, refs):
+        for eid in refs or []:
+            evidence = idx["evidence-ledger"].get(eid, {})
+            source = idx["source-register"].get(evidence.get("source_id"), {})
+            issue = source_issue(source, cfg["as_of_date"])
+            if issue:
+                errors.append(f"{label}：{eid} {issue}")
+            elif source["authenticity"] != "checked":
+                errors.append(f"{label}：{eid} 来源真实性未核实，保留为线索或背景")
+
+    if cfg["control_chain_checked"]:
+        check("控制链", cfg["control_evidence_ids"])
+    for entity in data["entity-map"]:
+        if entity["identity_status"] == "resolved":
+            check(entity["entity_id"], entity["evidence_ids"])
+    for edge in data["entity-relations"]:
+        if edge["verification"] == "verified" and edge_active(edge, cfg["as_of_date"]):
+            check(edge["relation_id"], edge["evidence_ids"])
+    for risk in data["risk-register"]:
+        if risk["status"] == "confirmed":
+            check(risk["risk_id"], risk["evidence_ids"])
+    for exemption in cfg["category_exemptions"]:
+        check("披露豁免", exemption.get("evidence_ids"))
+    return errors
+
+
+def supports_quantity(claim, evidence):
+    """实际定量声明必须至少有实际定量依据，定性材料可以补充解释。"""
+    return (not claim["numeric"] or claim["attribute"] != "actual"
+            or (evidence.get("numeric") and evidence.get("attribute") == "actual"))
+
+
 def completion_errors(cfg, data):
     """验证约定范围完成的必要记录；不把资料覆盖不足改成已取得。"""
-    errors = []
+    errors = decision_evidence_errors(cfg, data)
     idx = indices(data)
     review = cfg.get("completion_review")
     if not review:
-        return ["约定范围完成需要 completion_review；旧项目须补关键结论和缺口影响审核"]
+        return errors + ["约定范围完成需要 completion_review；旧项目须补关键结论和缺口影响审核"]
     if cfg["purpose"] is None:
         errors.append("目的仍待确认，不能确认约定研究范围完成")
     _, pending = requirements(cfg, data)
@@ -611,19 +704,42 @@ def completion_errors(cfg, data):
             errors.append("品牌目标尚未查明商标权利人；无法取得时登记缺口并保持 limited")
     if not cfg["key_questions"]:
         errors.append("约定范围完成需在 key_questions 记录研究开始时约定的关键问题")
+    keys = set(review["key_claim_ids"])
+    # 关键问题的回答只能依靠已采信的结论，或有反证、明确驳回依据的原假设。
+    settled = set()
+    for claim in data["claim-register"]:
+        cid = claim["claim_id"]
+        if claim["confidence"] not in ("high", "medium"):
+            continue
+        verified = (cid in keys and claim["verification"] == "verified"
+                    and claim["label"] not in ("【缺口】", "【待核实】"))
+        refuted = (claim["verification"] == "refuted" and (claim["counterevidence"] or "").strip()
+                   and not (claim["unresolved"] or "").strip())
+        if not verified and not refuted:
+            continue
+        direction = "supports" if verified else "contradicts"
+        links = [r for r in data["claim-evidence"] if r["claim_id"] == cid]
+        for link in links:
+            evidence = idx["evidence-ledger"].get(link["evidence_id"], {})
+            source = idx["source-register"].get(evidence.get("source_id"), {})
+            if (link["relation"] == direction and (refuted or supports_quantity(claim, evidence))
+                    and not source_issue(source, cfg["as_of_date"])
+                    and source["authenticity"] == "checked"):
+                settled.add(cid)
+        if verified and any(r["relation"] == "contradicts" for r in links):
+            explained = (claim["counterevidence"] or "").strip() or any(
+                c["status"] == "resolved" and cid in c["claim_ids"] and (c["accepted_reason"] or "").strip()
+                for c in data["conflict-register"])
+            if not explained:
+                errors.append(f"{cid}：有反驳证据，需解释为何仍采信或记录冲突处理依据")
     for question in cfg["key_questions"]:
         if question["status"] == "open":
             errors.append(f"{question['kq_id']}：关键问题仍未回答")
         elif question["status"] == "unanswerable":
             errors.append(f"{question['kq_id']}：关键问题判定无法回答，研究应保持 limited")
-        else:
-            # 被反证推翻的假设同样可以构成回答，但须有高/中把握。
-            settled = [idx["claim-register"].get(cid) for cid in question["claim_ids"]]
-            if not any(c and c["verification"] in ("verified", "refuted") and c["confidence"] in ("high", "medium")
-                       for c in settled):
-                errors.append(f"{question['kq_id']}：回答没有已核实或已被反证推翻的声明支撑")
-    keys = set(review["key_claim_ids"])
-    for cid in keys:
+        elif not settled.intersection(question["claim_ids"]):
+            errors.append(f"{question['kq_id']}：回答缺少已纳入完成审核的已核实声明或有直接反证的驳回记录")
+    for cid in sorted(keys):
         claim = idx["claim-register"].get(cid)
         if not claim:
             errors.append(f"完成审核引用不存在的关键声明：{cid}")
@@ -631,19 +747,10 @@ def completion_errors(cfg, data):
         if (claim["verification"] != "verified" or claim["confidence"] not in ("high", "medium")
                 or claim["label"] in ("【缺口】", "【待核实】")):
             errors.append(f"{cid}：关键结论尚未核实；未知事项应保留缺口，阻断核心问题时保持 limited")
-        support = [r for r in data["claim-evidence"]
-                   if r["claim_id"] == cid and r["relation"] == "supports"
-                   and r["evidence_id"] in idx["evidence-ledger"]]
-        if not support:
-            errors.append(f"{cid}：完成审核的关键结论缺少直接支持证据")
+        elif cid not in settled:
+            errors.append(f"{cid}：完成审核的关键结论缺少基准日可用且已验真的直接支持证据")
     for claim in data["claim-register"]:
-        refuted = (claim["verification"] == "refuted"
-                   and claim["confidence"] in ("high", "medium")
-                   and bool((claim["counterevidence"] or "").strip())
-                   and not (claim["unresolved"] or "").strip()
-                   and any(r["claim_id"] == claim["claim_id"] and r["relation"] == "contradicts"
-                           and r["evidence_id"] in idx["evidence-ledger"] for r in data["claim-evidence"]))
-        if claim["materiality"] == "critical" and claim["claim_id"] not in keys and not refuted:
+        if claim["materiality"] == "critical" and claim["claim_id"] not in keys and claim["claim_id"] not in settled:
             errors.append(f"{claim['claim_id']}：关键重大声明不能遗漏于完成审核")
     for conflict in data["conflict-register"]:
         if conflict["status"] == "open" and conflict["decision_changing"]:
@@ -670,7 +777,7 @@ def completion_errors(cfg, data):
     if cfg.get("declared_complete"):
         if open_gaps:
             errors.append("仍有开放缺口，不得声明全部任务完成")
-        if any(action.get("status") != "completed" for action in cfg["completed_actions"]):
+        if any(not isinstance(action, dict) or action.get("status") != "completed" for action in cfg["completed_actions"]):
             errors.append("仍有计划动作，不得声明全部任务完成")
     return errors
 
@@ -694,34 +801,39 @@ def semantic_errors(cfg, data):
             errors.append(f"{evidence['evidence_id']}：不可读来源不能形成正文证据")
         if evidence["numeric"] and evidence["scope"] == "not_applicable":
             errors.append(f"{evidence['evidence_id']}：定量证据缺少实体范围")
-        if evidence["attribute"] == "actual" and evidence["period_end"] and evidence["period_end"] > when:
+        if (source.get("time_scope") != "retrospective" and evidence["attribute"] == "actual"
+                and evidence["period_end"] and evidence["period_end"] > when):
             errors.append(f"{evidence['evidence_id']}：未来期间标为实际")
     for claim in data["claim-register"]:
-        if claim["label"] == "【数据】" and claim["attribute"] != "actual":
-            errors.append(f"{claim['claim_id']}：预测/估算不能标为实际【数据】")
+        if claim["label"] == "【数据】" and (claim["attribute"] != "actual" or not claim["numeric"]):
+            errors.append(f"{claim['claim_id']}：【数据】须为实际定量声明，不能用预测/估算替代")
         if claim["numeric"] and claim["scope"] == "not_applicable":
             errors.append(f"{claim['claim_id']}：定量声明缺少实体范围")
         links = [r for r in data["claim-evidence"] if r["claim_id"] == claim["claim_id"] and r["relation"] == "supports"]
+        contradictions = [r for r in data["claim-evidence"]
+                          if r["claim_id"] == claim["claim_id"] and r["relation"] == "contradicts"]
         if claim["verification"] == "verified" and not links:
             errors.append(f"{claim['claim_id']}：已核实声明没有支持证据")
+        elif claim["verification"] == "verified" and not any(
+                supports_quantity(claim, idx["evidence-ledger"].get(link["evidence_id"], {})) for link in links):
+            errors.append(f"{claim['claim_id']}：实际定量声明须有实际定量支持证据")
         if claim["verification"] == "refuted":
-            contradictions = [r for r in data["claim-evidence"]
-                              if r["claim_id"] == claim["claim_id"] and r["relation"] == "contradicts"]
             if not contradictions or not (claim["counterevidence"] or "").strip():
                 errors.append(f"{claim['claim_id']}：已推翻声明需反驳证据关联和 counterevidence 驳回依据")
             if claim["confidence"] not in ("high", "medium") or (claim["unresolved"] or "").strip():
                 errors.append(f"{claim['claim_id']}：驳回判断须有高/中置信且无未解决问题")
-            links += contradictions
         entity = idx["entity-map"].get(claim["entity_id"], {})
         if claim["verification"] in ("verified", "refuted") and entity.get("identity_status") != "resolved":
             errors.append(f"{claim['claim_id']}：主体未锁定不能形成确定结论")
-        for link in links:
+        for link in links + contradictions:
             evidence = idx["evidence-ledger"].get(link["evidence_id"], {})
             source = idx["source-register"].get(evidence.get("source_id"), {})
             if source.get("time_scope") == "retrospective":
-                errors.append(f"{claim['claim_id']}：事后资料不得用于确认或驳回时点结论")
-            if claim["attribute"] == "actual" and evidence.get("attribute") in ("forecast", "estimate"):
-                errors.append(f"{claim['claim_id']}：预测/估算证据被用作实际数据")
+                errors.append(f"{claim['claim_id']}：事后资料 {link['evidence_id']} 不得用于确认或驳回时点结论")
+            if link["relation"] == "contradicts" and claim["verification"] != "refuted":
+                continue
+            if claim["attribute"] == "actual" and evidence.get("attribute") in ("forecast", "estimate", "opinion"):
+                errors.append(f"{claim['claim_id']}：预测/估算或观点证据被用作实际数据")
             if claim["numeric"] and (claim["entity_id"] != evidence.get("entity_id") or claim["scope"] != evidence.get("scope")):
                 if not link["bridge"] or claim["label"] != "【推断】":
                     errors.append(f"{claim['claim_id']}：集团/分部与目标数据越界，需桥接依据及推断标签")
@@ -740,6 +852,8 @@ def semantic_errors(cfg, data):
             errors.append(f"{rid}：类别相关性必须为非空文字")
         if research["data_cutoff"] and research["data_cutoff"] > research["report_date"]:
             errors.append(f"{rid}：历史数据截止日晚于报告日期")
+        if any(d > research["report_date"] for d in research["event_dates"] or []):
+            errors.append(f"{rid}：报告无法覆盖发布之后才发生的事件，计划日期不能作为已覆盖事件")
         prior = idx["research-register"].get(research["supersedes_id"])
         if prior and (prior["report_date"] > research["report_date"] or prior["research_id"] == rid
                       or prior["publisher"] != research["publisher"]
@@ -750,6 +864,8 @@ def semantic_errors(cfg, data):
     for edge in data["entity-relations"]:
         if edge["parent_id"] == edge["child_id"]:
             errors.append(f"{edge['relation_id']}：不能自我控制")
+        if edge["state"] == "historical" and edge["verification"] == "verified" and not edge["effective_to"]:
+            errors.append(f"{edge['relation_id']}：历史关系缺少失效日，不能确认仍有效；无法取得日期时保留 pending")
         if edge["relation_type"] in brand_roles:
             if entity_types.get(edge["child_id"]) not in ("brand", "segment"):
                 errors.append(f"{edge['relation_id']}：品牌角色关系的下层须为品牌或业务单元")
@@ -837,8 +953,12 @@ def research_errors(cfg, data):
                 errors.append(f"{cid}：未满足必读类别，必须登记开放缺口")
         if row["search_status"] != "not_executed" and not row["search_ids"]:
             errors.append(f"{cid}：宣称检索已执行却无检索记录")
-        elif row["search_status"] == "found" and not has_search_hit(row, idx):
-            errors.append(f"{cid}：声称已找到研报，但关联检索日志没有命中记录")
+        elif row["search_status"] == "found":
+            missing = missing_search_hits(row, idx, reports)
+            if missing:
+                errors.append(f"{cid}：最新适用研报在关联检索日志中没有命中记录：{', '.join(missing)}")
+            elif not any(idx["search-log"].get(qid, {}).get("status") == "found" for qid in row["search_ids"] or []):
+                errors.append(f"{cid}：声称已找到研报，但关联检索日志没有命中记录")
         for qid in row["search_ids"] or []:
             if idx["search-log"].get(qid, {}).get("status") == "not_executed":
                 errors.append(f"{cid}：计划不能冒充已执行检索")

@@ -4,7 +4,7 @@ import hashlib
 import tempfile
 from pathlib import Path
 
-from common import cli, dumps, fail, load_json, read_project, safe_write, structural_errors, semantic_errors
+from common import cli, dumps, fail, inputs_digest, load_json, read_project, safe_write, structural_errors, semantic_errors
 from build_audit_report import build as build_audit
 from report_html import render
 from report_media import load_media
@@ -74,9 +74,20 @@ def build(project, output, sections=None, overwrite=False, content=None):
     audit_text += "\n## 人工复核补记\n\n请在文末追加复述、图表核对与其他人工复核记录。\n"
     audit_text = audit_text.replace("\r\n", "\n").replace("\r", "\n")
     generated = audit_text.encode("utf-8")
-    audit_snapshot = {"bytes": len(generated), "sha256": hashlib.sha256(generated).hexdigest()}
+    audit_snapshot = {"bytes": len(generated), "sha256": hashlib.sha256(generated).hexdigest(),
+                      "inputs_sha256": inputs_digest(project, cfg, data)}
     document, _ = render(content, cfg, data, audit.name, media=load_media(content, project),
                          audit_snapshot=audit_snapshot, validation=validation)
+    if cfg["report_status"] == "complete" or cfg["declared_complete"]:
+        # 完成态先在临时目录核对本次成品，失败不覆盖已有报告。
+        from check_report import check
+        with tempfile.TemporaryDirectory(prefix="zerox-completed-") as folder:
+            candidate = Path(folder) / output.name
+            safe_write(candidate, document)
+            safe_write(candidate.with_name(audit.name), audit_text)
+            errors = check(project, candidate, mode="completed")["errors"]
+            if errors:
+                fail("完成态预检未通过：" + "；".join(errors))
     safe_write(audit, audit_text, overwrite)
     safe_write(output, document, overwrite)
     return {"output": str(output), "audit": str(audit), "artifact_role": "reader_report",

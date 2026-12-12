@@ -12,6 +12,18 @@
 
 {{completion}}
 
+## 主体与控制关系
+
+{{entities}}
+
+## 目标关键声明核验
+
+{{claims}}
+
+## 口径桥接与情景
+
+{{data_bridge}}
+
 ## 研报覆盖
 
 {{coverage}}
@@ -35,6 +47,14 @@
 ## 证据附录
 
 {{evidence}}
+
+## 研报目录与阅读笔记
+
+{{research_appendix}}
+
+## 检索记录
+
+{{searches}}
 
 ## 方法与局限
 

@@ -5,7 +5,7 @@ import re
 from html.parser import HTMLParser
 from pathlib import Path
 
-from common import InputError
+from common import InputError, inputs_digest
 from report_html import render
 from report_model import CURRENT_VERSION, validate_content
 from visual_review import review_visuals
@@ -71,7 +71,7 @@ class ReportParser(HTMLParser):
         return "".join(self.visible)
 
 
-def inspect_html(path, cfg, data, require_current=False, visual_review=None, estimates=None, coverage=None):
+def inspect_html(path, cfg, data, require_current=False, visual_review=None, estimates=None, coverage=None, project=None):
     errors, warnings = [], []
     parser = ReportParser()
     document = Path(path).read_text(encoding="utf-8")
@@ -127,11 +127,19 @@ def inspect_html(path, cfg, data, require_current=False, visual_review=None, est
             if not audit_text.strip():
                 errors.append("独立核验底稿为空，请重新生成报告与底稿")
             elif "audit_snapshot" not in payload:
-                warnings.append("此 HTML 未记录底稿校验值，仅确认同名底稿非空；要核验配对，请重新生成报告与底稿。")
+                (errors if require_current else warnings).append(
+                    "此 HTML 未记录底稿校验值，仅确认同名底稿非空。正式验收前请重新生成报告与底稿。")
             else:
                 snapshot = payload["audit_snapshot"]
-                if not isinstance(snapshot, dict) or set(snapshot) != {"bytes", "sha256"}:
+                if not isinstance(snapshot, dict) or set(snapshot) not in ({"bytes", "sha256"}, {"bytes", "sha256", "inputs_sha256"}):
                     raise InputError("底稿校验信息格式不符")
+                if "inputs_sha256" not in snapshot:
+                    (errors if require_current else warnings).append(
+                        "旧稿未记录研究输入校验值，无法判断台账或模块是否在出稿后变更。正式验收前请重新构建。")
+                elif require_current and project is None:
+                    errors.append("完成态检查需提供研究工作区以核对研究输入校验值。")
+                elif project is not None and snapshot["inputs_sha256"] != inputs_digest(project, cfg, data):
+                    errors.append("生成报告后研究输入已变更，请复核台账、配置和分析底稿，更新阅读稿并重新构建。")
                 size, digest = snapshot["bytes"], snapshot["sha256"]
                 if type(size) is not int or size <= 0 or not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
                     raise InputError("底稿生成部分的长度或 SHA-256 校验值无效")

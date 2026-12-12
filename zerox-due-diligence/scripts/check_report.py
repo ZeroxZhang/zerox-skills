@@ -3,12 +3,13 @@ import argparse
 import re
 from pathlib import Path
 
-from common import (InputError, brand_resolution, cli, completion_errors, emit, finite, indices, iso_time, load_json,
-                    read_project, research_errors, research_gate, semantic_errors, structural_errors)
+from common import (InputError, brand_resolution, cli, completion_errors, decision_evidence_errors, emit, finite,
+                    indices, load_json, question_evidence, read_project, research_errors, research_gate,
+                    semantic_errors, source_issue, structural_errors)
 from check_html_report import inspect_html
 from source_registry import search_log_warnings, summarize_search_log
 from scoring import project_score
-from report_model import READER_TOPICS
+from report_model import READER_TOPICS, amount_matches, compatible_units
 from triangulate import load_estimates
 
 
@@ -42,6 +43,57 @@ MANUAL_REVIEW = [
     "抽样说明总体、选样方、覆盖期间和异常/流失样本；便利样本和未响应不能被外推为总体。",
     "来源能力登记不是已检索清单。核对实际检索日志里已检索、已取得、不可访问和未执行的区别；社交或争议门禁只在触发后适用，不要求每个平台都有记录。负向样本占比不是客户不满率，没有结果不是没有风险。",
 ]
+
+
+def check_financial_evidence(item, idx, cutoff, errors, warnings, *, complete):
+    """核对输入依据；多个分项的加总、净额及调整仍须查计算底稿。"""
+    entity = idx["entity-map"].get(item["entity_id"])
+    if not entity or entity["entity_type"] in ("person", "brand"):
+        errors.append(f"财务输入主体须为已登记的经营实体：{item['entity_id']}")
+    for sid in item["source_ids"]:
+        if sid not in idx["source-register"]:
+            errors.append(f"财务来源不存在：{sid}")
+    actual = item["attribute"] == "actual"
+    if actual and item["period_end"] > cutoff:
+        errors.append("财务输入实际期间晚于研究基准日")
+    for key, refs in item["input_evidence"].items():
+        value = item["values"].get(key)
+        amounts = []
+        for eid in dict.fromkeys(refs):
+            evidence = idx["evidence-ledger"].get(eid)
+            if not evidence:
+                errors.append(f"财务输入证据不存在：{eid}")
+                continue
+            if value is None:
+                continue
+            label = f"财务输入 {key}（{eid}）"
+            sid = evidence["source_id"]
+            if sid not in item["source_ids"]:
+                errors.append(f"{label} 的来源 {sid} 未列入 source_ids")
+            source = idx["source-register"].get(sid)
+            issue = source_issue(source, cutoff)
+            if issue:
+                errors.append(f"{label}：{issue}")
+            elif actual and evidence["numeric"] and source["authenticity"] != "checked":
+                (errors if complete else warnings).append(f"{label} 实际金额所用来源 {sid} 尚未验真")
+            if not actual or not evidence["numeric"]:
+                continue
+            if evidence["attribute"] != "actual":
+                errors.append(f"{label} 实际值不能采用预测、估算或观点")
+            if any(evidence[k] != item[k] for k in ("entity_id", "scope", "currency")):
+                errors.append(f"{label} 主体、范围或币种不一致，请先对齐口径")
+            if compatible_units(evidence["unit"].strip(), item["unit"].strip()):
+                amounts.append(evidence)
+        if not actual or value is None:
+            continue
+        if not amounts:
+            errors.append(f"财务输入 {key} 缺少单位相符的实际定量证据")
+        elif len(amounts) > 1:
+            warnings.append(f"财务输入 {key} 引用多条记录，须人工核查加总、去重及调整依据。")
+        elif key in ("revenue", "cost", "operating_profit", "net_profit", "operating_cashflow"):
+            if (not amount_matches(amounts[0], item, value)
+                    or any(amounts[0][k] != item[k] for k in ("period_start", "period_end"))):
+                errors.append(f"财务输入 {key} 与 {amounts[0]['evidence_id']} 金额、单位或期间不符")
 
 
 def check(project=None, report=None, mode="draft"):
@@ -94,14 +146,20 @@ def check(project=None, report=None, mode="draft"):
         # 估算结果交给阅读稿校验，核对收入披露块与估算底稿的区间、置信度和主体范围一致。
         visual_review, coverage = {}, {}
         text, html_errors, html_warnings = inspect_html(report, cfg, data, require_current=complete, visual_review=visual_review,
-                                                         estimates=estimates, coverage=coverage)
+                                                         estimates=estimates, coverage=coverage, project=project)
         errors.extend(html_errors)
         warnings.extend(html_warnings)
         revenue = coverage.get("revenue_disclosure")
+    if not complete:
+        warnings.extend(decision_evidence_errors(cfg, data))
     if complete:
         errors.extend(completion_errors(cfg, data))
         if not report:
             errors.append("完成态检查必须提供实际报告文件")
+        elif not html_report:
+            errors.append("完成态须检查 HTML 主报告及配对底稿，单独 Markdown 只能按 draft 检查")
+        if cfg["report_status"] != "complete":
+            errors.append("报告仍为草稿或受限，须先复核范围并以 report_status=complete 重新构建")
         if cfg["identity_status"] != "resolved":
             errors.append("主体未锁定不能宣称完成")
         if any(v["status"] == "pending" for v in cfg["module_scope"].values()):
@@ -130,7 +188,10 @@ def check(project=None, report=None, mode="draft"):
         if action["status"] == "completed":
             refs = action.get("evidence_ids", [])
             locator = action.get("output_locator")
-            if not refs and not locator:
+            if not isinstance(refs, list) or not all(isinstance(eid, str) for eid in refs):
+                errors.append(f"已完成动作的 evidence_ids 应为证据 ID 数组：{action['action']}")
+                continue
+            if not refs and not (isinstance(locator, str) and locator.strip()):
                 errors.append(f"已完成动作缺少执行证据：{action['action']}")
             for eid in refs:
                 if eid not in idx["evidence-ledger"]:
@@ -184,21 +245,14 @@ def check(project=None, report=None, mode="draft"):
     if financial.exists():
         try:
             fin = load_json(financial)
-            if fin.get("values"):
+            if not isinstance(fin, dict):
+                raise InputError("财务输入需为 JSON 对象")
+            if fin.get("values") or fin.get("prior") is not None:
                 from financial_ratios import calculate
                 calculate(fin)
                 for item in (fin, fin.get("prior")):
                     if item:
-                        entity = idx["entity-map"].get(item["entity_id"])
-                        if not entity or entity["entity_type"] == "person":
-                            errors.append(f"财务输入主体须为已登记的经营实体：{item['entity_id']}")
-                        for sid in item["source_ids"]:
-                            if sid not in idx["source-register"]:
-                                errors.append(f"财务来源不存在：{sid}")
-                        for refs in item["input_evidence"].values():
-                            for eid in refs:
-                                if eid not in idx["evidence-ledger"]:
-                                    errors.append(f"财务输入证据不存在：{eid}")
+                        check_financial_evidence(item, idx, cfg["as_of_date"], errors, warnings, complete=complete)
         except (InputError, OSError) as exc:
             errors.append(f"财务输入：{exc}")
     return {"status": "invalid" if errors else "structure_passed", "errors": errors, "warnings": warnings,
@@ -206,7 +260,9 @@ def check(project=None, report=None, mode="draft"):
             "brand_resolution": brand,
             "revenue_disclosure": revenue,
             "source_execution": source_execution,
-            "key_questions": [{k: q[k] for k in ("kq_id", "question", "status")} for q in cfg["key_questions"]],
+            "key_questions": [{k: q[k] for k in ("kq_id", "question", "status", "claim_ids", "supports",
+                                                   "contradicts", "open_conflicts", "open_gaps")}
+                              for q in question_evidence(cfg, data)],
             "visual_review": visual_review,
             "reading_review": {"status": "requires_independent_reading",
                                "questions": READER_TOPICS,

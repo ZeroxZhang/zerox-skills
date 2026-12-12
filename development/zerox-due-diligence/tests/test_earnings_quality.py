@@ -93,6 +93,23 @@ class EarningsQualityTests(unittest.TestCase):
         self.assertEqual(cash["cash_after_maintenance_required_and_identified_growth_range"], ["-5", "10"])
         self.assertEqual(cash["identified_growth_coverage"], "depends_on_maintenance")
 
+    def test_identified_growth_can_be_covered_even_when_total_spending_is_not(self):
+        data = sample()
+        data["reinvestment"]["maintenance"]["high"] = 45
+        cash = calculate(data)["reinvestment"]
+        self.assertEqual(cash["identified_growth_coverage"], "covers_identified_growth")
+        self.assertEqual(cash["cash_before_maintenance_after_required_and_identified_growth"], "45")
+        self.assertEqual(cash["cash_after_gross_capex_and_other_required"], "-13")
+        data["reinvestment"]["identified_growth"]["value"] = None
+        cash = calculate(data)["reinvestment"]
+        self.assertEqual(cash["identified_growth_coverage"], "insufficient_data")
+        self.assertIsNone(cash["cash_before_maintenance_after_required_and_identified_growth"])
+        self.assertEqual(cash["cash_after_gross_capex_and_other_required"], "-13")
+        data["reinvestment"]["other_required_cash"]["value"] = None
+        cash = calculate(data)["reinvestment"]
+        self.assertIsNone(cash["cash_after_gross_capex_and_other_required"])
+        self.assertEqual(cash["ocf_after_gross_capex"], "-5")
+
     def test_residual_is_not_proof_of_completeness(self):
         data = sample()
         data["bridge"]["complete"] = False

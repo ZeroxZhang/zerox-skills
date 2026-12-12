@@ -245,6 +245,56 @@ class ReaderReportTests(unittest.TestCase):
     def render(self, content=None):
         return render(content or self.content, self.cfg, self.data, "report-audit.md")[0]
 
+    def test_retro_material_and_mixed_point_cannot_enter_actual_chart(self):
+        block = self.chart()
+        block["points"][1].update(kind="forecast", evidence_ids=["E-0002"])
+        with self.assertRaises(InputError):
+            self.validate(self.content_with(block))
+        self.data["source-register"][0]["time_scope"] = "retrospective"
+        with self.assertRaisesRegex(InputError, "事后资料"):
+            self.validate(self.content)
+
+    def test_output_pair_detects_changed_working_papers(self):
+        output = self.project / "reports/report.html"
+        module = self.project / "modules/01-test.md"
+        module.write_text("第一版\n")
+        build(self.project, output, content=self.content)
+        self.assertEqual(check(self.project, output)["errors"], [])
+        module.write_bytes("第一版\r\n".encode())
+        self.assertEqual(check(self.project, output)["errors"], [])
+        module.write_text("第二版\n")
+        self.assertTrue(any("研究输入" in e for e in check(self.project, output)["errors"]))
+        build(self.project, output, content=self.content, overwrite=True)
+        self.assertEqual(check(self.project, output)["errors"], [])
+        ledger = self.project / "source-register.csv"
+        self.data["source-register"][0]["grade_reason"] = "补充复查，依据发生变化"
+        ledger.write_text(csv_text("source-register", self.data["source-register"]))
+        self.assertTrue(any("研究输入" in e for e in check(self.project, output)["errors"]))
+
+    def test_markdown_alone_cannot_substitute_for_complete_html(self):
+        output = self.project / "reports/audit.md"
+        build(self.project, output, sections={"summary": "合成底稿"})
+        self.assertTrue(any("HTML 主报告" in e for e in check(self.project, output, mode="completed")["errors"]))
+
+    def test_report_financial_evidence_must_match_input(self):
+        path = self.project / "financial-input.json"
+        item = json.loads(path.read_text())
+        item.update(entity_id="ENT-0001", scope="standalone", period_start="2025-01-01",
+                    period_end="2025-12-31", days=365, currency="CNY", unit="万元", accounting_basis="合成",
+                    source_ids=["S-0001"], values={"revenue": 10}, input_evidence={"revenue": ["E-0001"]})
+        path.write_text(json.dumps(item))
+        self.assertEqual(check(self.project)["errors"], [])
+        self.data["evidence-ledger"].append({**self.data["evidence-ledger"][0], "evidence_id": "E-0004",
+            "numeric": False, "value": None, "unit": None, "currency": None, "excerpt": "手续费按合同约定处理"})
+        (self.project / "evidence-ledger.csv").write_text(csv_text("evidence-ledger", self.data["evidence-ledger"]))
+        path.write_text(json.dumps({**item, "input_evidence": {"revenue": ["E-0001", "E-0004"]}}))
+        self.assertEqual(check(self.project)["errors"], [])
+        for update in (dict(values={"revenue": 999}, input_evidence={"revenue": ["E-0001", "E-0001"]}),
+                       dict(input_evidence={"revenue": ["E-0004"]}), dict(scope="consolidated"), dict(source_ids=["S-9999"]),
+                       dict(input_evidence={"revenue": ["E-0002"]}), dict(values={"revenue": 99})):
+            path.write_text(json.dumps({**item, **update}))
+            self.assertTrue(any("财务输入" in e for e in check(self.project)["errors"]))
+
     def test_conceptual_flow_has_distinct_rendering_without_changing_facts(self):
         block = self.business_flow()
         block["ordering"] = "conceptual"

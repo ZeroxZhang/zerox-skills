@@ -38,11 +38,86 @@ def link_claim(spec, data):
                                "label": "【推断】", "attribute": "estimate", "numeric": True, "verification": "pending"}]
     ids = sorted({eid for method in spec["methods"] for item in method["inputs"].values() for eid in item["evidence_ids"]})
     data["claim-evidence"] = [{"link_id": f"CE-{i:04}", "claim_id": "C-0001", "evidence_id": eid,
+                               "relation": "supports",
                                "bridge": "输入按 x 公式计算；2025 年品牌营收，单位亿元，范围由对应原件支持"}
                               for i, eid in enumerate(ids, 1)]
 
 
 class TriangulationTests(unittest.TestCase):
+    def test_shared_calibration_prevents_independence_and_overconfident_narrowing(self):
+        spec, data = fixture()
+        spec["methods"][0]["dependency_groups"] = ["共用样本", "折扣"]
+        spec["methods"][1]["dependency_groups"] = [" 共用样本 "]
+        spec["methods"][1]["inputs"]["x"].update(low=1.4, high=1.6)
+        result = triangulate(spec, data=data)
+        self.assertEqual(result["status"], "insufficient")
+        self.assertIsNone(result["presentation"])
+        self.assertTrue(any("共用样本" in w for w in result["warnings"]))
+        spec["methods"].append(self.independent_method(3))
+        result = triangulate(spec, data=data)
+        self.assertEqual([g["method_ids"] for g in result["independent_groups"]], [["M1", "M3"], ["M2", "M3"]])
+        self.assertEqual(result["overlap"], {"low": 1, "high": 2})
+        self.assertEqual(result["confidence"], "low")
+        for bad in (None, "共用样本", [" "], ["A", " A "], [123]):
+            spec["methods"][0]["dependency_groups"] = bad
+            with self.subTest(bad=bad), self.assertRaisesRegex(InputError, "dependency_groups"):
+                triangulate(spec, data=data)
+
+    def test_unavailable_evidence_cannot_be_an_estimation_input(self):
+        for changes in ({"time_scope": "retrospective"}, {"access_status": "metadata_only"},
+                        {"revised_date": "2026-01-02"}, {"accessed_date": "2026-02-28"}):
+            spec, data = fixture()
+            data["source-register"][0].update(changes)
+            with self.subTest(changes=changes), self.assertRaisesRegex(InputError, "M1.*E-0001"):
+                triangulate(spec, cfg={"as_of_date": "2026-01-01"}, data=data)
+        spec, data = fixture()
+        data["evidence-ledger"][0]["period_end"] = "2026-01-31"
+        with self.assertRaisesRegex(InputError, "E-0001"):
+            triangulate(spec, cfg={"as_of_date": "2026-01-01"}, data=data)
+
+    def test_input_requires_supporting_bridge_on_the_same_link(self):
+        spec, data = fixture()
+        link_claim(spec, data)
+        for relation in ("context", "contradicts"):
+            data["claim-evidence"][0]["relation"] = relation
+            with self.subTest(relation=relation), self.assertRaisesRegex(InputError, "supports"):
+                triangulate(spec, data=data)
+        data["claim-evidence"].append({**data["claim-evidence"][0], "link_id": "CE-0003",
+                                       "relation": "supports", "bridge": ""})
+        with self.assertRaisesRegex(InputError, "bridge"):
+            triangulate(spec, data=data)
+
+    def test_input_cancelled_by_formula_does_not_count(self):
+        spec, data = fixture()
+        for formula in ("x * 0 + 1.5", "x - x + 1.5", "1.5 * (x / x)"):
+            spec["methods"][0]["formula"] = formula
+            with self.subTest(formula=formula), self.assertRaisesRegex(InputError, "抵消"):
+                triangulate(spec, data=data)
+        spec["methods"][0]["formula"] = "x * 3 + 1.5"
+        spec["methods"][0]["inputs"]["x"].update(low=0, base=0, high=0)
+        self.assertEqual(triangulate(spec, data=data)["status"], "triangulated")
+
+    def test_decimal_boundaries_and_nearby_real_gap(self):
+        spec, data = fixture()
+        spec["methods"][0]["inputs"]["x"].update(low=0.1, base=0.1, high=0.1)
+        spec["methods"][0].update(formula="x * 30", unit_factor=0.1)
+        spec["methods"][1]["inputs"]["x"].update(low=0.3, base=0.3, high=0.3)
+        self.assertEqual(triangulate(spec, data=data)["overlap"], {"low": 0.3, "high": 0.3})
+        spec["methods"][1]["inputs"]["x"].update(high=0.29999999999, low=0.2, base=0.25)
+        self.assertEqual(triangulate(spec, data=data)["status"], "divergent")
+
+    def test_sensitivity_respects_units_and_decreasing_inputs(self):
+        spec, data = fixture()
+        method = spec["methods"][0]
+        method.update(formula="x / ratio", unit_factor=0.1)
+        method["inputs"]["ratio"] = {"basis": "assumption", "unit": "占比", "low": 0.05, "base": 0.1,
+                                      "high": 0.2, "evidence_ids": [], "rationale": "教学渠道占比"}
+        result = triangulate(spec, data=data)
+        self.assertEqual(result["methods"][0]["sensitivity"], [
+            {"input": "ratio", "at_low": 3.0, "at_high": 0.75, "swing": 2.25},
+            {"input": "x", "at_low": 1.0, "at_high": 2.0, "swing": 1.0},
+        ])
+
     def test_overlapping_independent_methods(self):
         spec, data = fixture()
         result = triangulate(spec, data=data)

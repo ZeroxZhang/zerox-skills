@@ -4,7 +4,7 @@ import re
 from datetime import date
 from urllib.parse import urlsplit
 
-from common import brand_resolution, fail, finite, iso_date
+from common import brand_resolution, fail, finite, iso_date, source_issue
 from triangulate import significant
 
 CURRENT_VERSION = "1.3"
@@ -61,17 +61,23 @@ def annual_period(label, source_periods=()):
     fail(f"需写明完整会计年度：{label}；自然年写 YYYY，跨年或 52/53 周财年写 YYYY-MM-DD/YYYY-MM-DD")
 
 
+MONEY_SCALES = {"元": 1, "千元": 1000, "万元": 10000, "百万元": 1000000, "亿元": 100000000}
+
+
+def compatible_units(source_unit, report_unit):
+    return (source_unit == report_unit or (source_unit in MONEY_SCALES and report_unit in MONEY_SCALES))
+
+
 def amount_matches(evidence, block, value):
     """等额披露只做同币种的单位换算，外汇换算须另交代依据。"""
     if (not evidence["numeric"] or evidence["value"] is None or evidence["attribute"] != "actual"
             or evidence["currency"] != block["currency"] or not evidence["unit"]):
         return False
     source_unit, report_unit = evidence["unit"].strip(), block["unit"].strip()
-    scales = {"元": 1, "千元": 1000, "万元": 10000, "百万元": 1000000, "亿元": 100000000}
-    if source_unit != report_unit and (source_unit not in scales or report_unit not in scales):
+    if not compatible_units(source_unit, report_unit):
         return False
-    return (Decimal(str(evidence["value"])) * scales.get(source_unit, 1)
-            == Decimal(str(value)) * scales.get(report_unit, 1))
+    return (Decimal(str(evidence["value"])) * MONEY_SCALES.get(source_unit, 1)
+            == Decimal(str(value)) * MONEY_SCALES.get(report_unit, 1))
 
 
 def validate_content(content, cfg, data, estimates=None):
@@ -121,6 +127,10 @@ def validate_content(content, cfg, data, estimates=None):
         for eid in value:
             if not isinstance(eid, str) or eid not in evidence:
                 fail(f"{label} 引用不存在：{eid}")
+            source = sources.get(evidence[eid]["source_id"])
+            issue = source_issue(source, cfg["as_of_date"])
+            if issue:
+                fail(f"{label} 引用 {eid}：{issue}，回溯资料另列底稿")
             used.add(eid)
 
     def numeric(item, label, allow_null=False):
@@ -140,8 +150,8 @@ def validate_content(content, cfg, data, estimates=None):
         refs(item["evidence_ids"], label)
 
     def attribute(kind, ids):
-        if kind == "actual" and any(evidence[eid]["attribute"] in ("forecast", "estimate") for eid in ids):
-            fail("预测或估算证据不得标为历史实际数据")
+        if kind == "actual" and any(evidence[eid]["attribute"] in ("forecast", "estimate", "opinion") for eid in ids):
+            fail("预测、估算或观点证据不得标为历史实际数据")
 
     def same(a, b):
         return abs(a - b) <= 1e-9 * max(1.0, abs(a), abs(b))
@@ -172,7 +182,7 @@ def validate_content(content, cfg, data, estimates=None):
         if result.get("metric_type") != "annual_revenue" or result.get("currency") != block["currency"]:
             fail(f"{estimate_id} 需在估算输入中确认 metric_type=annual_revenue 并填写与披露块一致的 currency")
         claim = next((c for c in data["claim-register"] if c["claim_id"] == result["claim_id"]), None)
-        if not claim or claim["verification"] in ("refuted", "unsupported"):
+        if not claim or claim["verification"] in ("refuted", "unsupported", "disputed"):
             fail(f"{estimate_id} 进入年度收入正文须关联有依据且未被推翻的推断声明 claim_id")
         grades = {"unknown": 0, "low": 1, "medium": 2, "high": 3}
         if grades[claim["confidence"]] > grades[result["confidence"]]:
@@ -216,7 +226,7 @@ def validate_content(content, cfg, data, estimates=None):
             fail("年度收入属于经营主体或集团；品牌和自然人不是收入主体，先查明经营主体再披露")
         if brand_target and not unresolved_brand and entity not in operators:
             fail("品牌年度收入披露须对应已核实的经营主体；其他主体的收入可在正文另作背景")
-        if entity_types.get(target) in ("legal_entity", "group") and entity != target:
+        if not brand_target and entity != target:
             fail("年度收入须对应本次研究的目标主体；关联方和竞品收入应另列")
         as_of = iso_date(cfg["as_of_date"])
         periods, years = set(), []
@@ -255,10 +265,10 @@ def validate_content(content, cfg, data, estimates=None):
                 for eid in row["evidence_ids"]:
                     if evidence[eid].get("entity_id") != entity or evidence[eid].get("scope") != block["scope"]:
                         fail(f"{period} 年度收入的证据 {eid} 属于其他主体或范围；跨主体数据须先换算并登记为推断")
-                if not any(amount_matches(e, block, row["value"]) and sources[e["source_id"]]["time_scope"] == "as_of"
+                if not any(amount_matches(e, block, row["value"]) and sources[e["source_id"]]["authenticity"] == "checked"
                            and (e["period_start"], e["period_end"]) == (span[0].isoformat(), span[1].isoformat())
                            for e in citations):
-                    fail(f"{period} 年度收入缺少与金额、币种、单位和完整期间一致的数值证据；核对营业收入原文并登记对应台账行")
+                    fail(f"{period} 年度收入缺少与金额、币种、单位和完整期间一致的数值证据；核对营业收入原文及来源真实性")
         cutoff = (as_of.year - RECENT_YEARS, as_of.month, as_of.day)
         recent = max((item for item in years if (item[0].year, item[0].month, item[0].day) > cutoff), default=None)
         if block["gap_id"] is not None and block["gap_id"] not in gaps:
@@ -556,6 +566,7 @@ def validate_content(content, cfg, data, estimates=None):
                     extended_chart(block)
                     chart_count += 1
                     continue
+                attribute(block["kind"], block["evidence_ids"])
                 if block["chart_type"] not in ("bar", "line", "donut"):
                     fail("chart_type 仅支持 bar / column / line / donut / range / waterfall / stacked_bar / proportion")
                 array(block["points"], "数据点", 2)
@@ -570,14 +581,7 @@ def validate_content(content, cfg, data, estimates=None):
                         fail("图表数据点标签重复")
                     labels.add(point["label"])
                     numeric(point, "图表数值", allow_null=True)
-                    point_kind = point.get("kind", block["kind"])
-                    if not isinstance(point_kind, str) or point_kind not in KINDS or point_kind == "mixed":
-                        fail("mixed 图表的每个数据点必须给出独立 kind")
-                    if "period" in point:
-                        text(point["period"], "数据点期间")
-                    point_refs = point.get("evidence_ids", block["evidence_ids"])
-                    refs(point_refs, "数据点")
-                    attribute(point_kind, point_refs)
+                    point_attributes(point, block)
                     if point["value"] is not None:
                         known.append(point["value"])
                     if block["chart_type"] == "donut" and (point["value"] is None or point["value"] < 0):

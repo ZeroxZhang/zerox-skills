@@ -89,6 +89,29 @@ class SourceSelectionTests(unittest.TestCase):
                     self.assertIn("不满率", goal)
                     self.assertIn("无风险", goal)
 
+    def test_registry_follows_project_region_or_target_fallback(self):
+        cfg, data = self.base_project("合成公司地区", "")
+        data["entity-map"][0]["geography"] = "中国大陆"
+        for region, expected in [("", ["CN"]), ("China", ["CN"]), ("中国香港", ["HK"]),
+                                 ("Hong Kong, China", ["HK"]), ("中國澳門", ["MO"]),
+                                 ("Mainland China and Hong Kong", ["CN", "HK"]), ("美国", ["US"])]:
+            with self.subTest(region=region):
+                cfg["geography"] = region
+                selected = plan(cfg, data)["source_selection"]
+                self.assertEqual(selected["home_geographies"], expected)
+                ids = {row["capability_id"] for row in selected["selected"]}
+                self.assertEqual("cn.gsxt" in ids, "CN" in expected)
+
+    def test_industry_keywords_follow_module_scope(self):
+        cfg, data = self.base_project("合成公司行业", "中国大陆")
+        cfg["industry_keywords"] = ["茶饮"]
+        for status in ("deferred", "not_applicable", "applicable"):
+            with self.subTest(status=status):
+                cfg["module_scope"]["04"].update(status=status, reason="本次研究范围")
+                queries = [t["query"] for t in plan(cfg, data)["tasks"]
+                           if t.get("module") == "04" and t.get("task_type") == "keyword_candidate"]
+                self.assertEqual(any("茶饮" in q for q in queries), status == "applicable")
+
     def test_unknown_capability_is_rejected(self):
         result_cfg, data = self.base_project("合成公司甲", "中国大陆")
         result_cfg["source_selection"]["include_capability_ids"] = ["not.a.real.source"]

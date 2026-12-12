@@ -21,6 +21,42 @@ def example():
 
 
 class DecisionOptionsTests(unittest.TestCase):
+    def test_three_actions_and_unknown_probabilities(self):
+        spec = example()
+        spec["states"] = dict.fromkeys(spec["states"])
+        spec["actions"]["分批"] = {"按时": 54, "延误": 12}
+        spec["actions"]["劣选"] = {"按时": 2, "延误": -1}
+        result = evaluate(spec)
+        self.assertNotIn("current_best", result)
+        frontier = result["probability_frontier"]
+        self.assertEqual([p["exact"] for p in frontier["breakpoints"]], ["3/7", "2/3"])
+        self.assertEqual(frontier["optimal_intervals"]["分批"], {"low": 3/7, "high": 2/3})
+        self.assertEqual(frontier["never_optimal"], ["劣选"])
+        self.assertEqual(result["stress_test"]["minimax_regret"], ["分批"])
+        self.assertEqual(result["stress_test"]["max_regret"]["分批"], 26)
+        self.assertEqual(result["stress_test"]["maximin"], ["备援"])
+
+    def test_prior_order_conditioning_and_impossible_observation(self):
+        spec = example()
+        result = evaluate(spec)
+        self.assertEqual(result["probability_frontier"]["breakpoints"][0]["exact"], "7/12")
+        self.assertEqual(result["posterior_by_outcome"]["通过"]["按时"], 6/7)
+        spec["states"] = dict(reversed(spec["states"].items()))
+        spec["evidence"]["signals"] = {"无": dict.fromkeys(spec["states"], 0), "有": dict.fromkeys(spec["states"], 1)}
+        result = evaluate(spec)
+        self.assertEqual(result["probability_frontier"]["state"], "延误")
+        self.assertEqual(result["probability_frontier"]["breakpoints"][0]["exact"], "5/12")
+        self.assertIsNone(result["posterior_by_outcome"]["无"])
+
+    def test_missing_payoff_and_parallel_actions_do_not_create_switches(self):
+        spec = example()
+        spec["actions"]["主供"] = spec["actions"]["备援"].copy()
+        self.assertEqual(evaluate(spec)["probability_frontier"]["breakpoints"], [])
+        spec["actions"]["主供"]["按时"] = None
+        result = evaluate(spec)
+        self.assertNotIn("stress_test", result)
+        self.assertEqual(result["probability_frontier"]["status"], "unknown_payoff")
+
     def test_guide_prior_perfect_imperfect_and_cost(self):
         result = evaluate(example())
         self.assertEqual(result["expected_payoff"], {"主供": 32, "备援": 30})

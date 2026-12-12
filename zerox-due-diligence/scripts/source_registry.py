@@ -248,8 +248,8 @@ def _has(text, phrases, patterns=()):
 
 def infer_context(cfg, data):
     """从配置、主体和问题读出选择信号。回答文本不参与，避免事后措辞反向扩大范围。"""
-    geography = cfg.get("geography") or ""
     entity = next((row for row in data.get("entity-map", []) if row.get("entity_id") == cfg.get("target_id")), None)
+    geography = (cfg.get("geography") or "").strip() or (entity or {}).get("geography") or ""
     entity_type = entity.get("entity_type") if entity else ""
     question_text = " ".join(
         " ".join([item.get("question", ""), *item.get("sub_questions", [])])
@@ -258,16 +258,19 @@ def infer_context(cfg, data):
         cfg.get("focus") or "", " ".join(cfg.get("industry_keywords") or []), question_text,
     ])
     home = []
+    # “香港／澳门, China”只指相应辖区，另列中国内地时才同时选其登记来源。
+    region = re.sub(r"\b(hong kong|macao|macau)(?: sar)?\s*[,，]\s*china\b", r"\1", geography, flags=re.I)
     for code, phrases, patterns in (
-        ("CN", ("中国大陆", "中国", "mainland china"), (r"\bcn\b",)),
+        ("CN", (), (r"中[国國](?!\s*[（(]?\s*(?:香港|澳门|澳門))", r"\bcn\b",
+                    r"\bchina\b(?!\s*[（(]?\s*(?:hong kong|macao|macau)\b)")),
         ("HK", ("香港", "hong kong"), (r"\bhk\b",)),
-        ("MO", ("澳门", "macao", "macau"), ()),
+        ("MO", ("澳门", "澳門", "macao", "macau"), ()),
         ("US", ("美国", "united states", "u.s."), (r"\busa\b", r"\bus\b")),
         ("GB", ("英国", "united kingdom", "britain"), (r"\buk\b", r"\bgb\b")),
         ("SG", ("新加坡", "singapore"), (r"\bsg\b",)),
         ("EU", ("欧盟", "欧洲", "european union"), (r"\beu\b",)),
     ):
-        if _has(geography, phrases, patterns):
+        if _has(region, phrases, patterns):
             home.append(code)
     consumer_words = _has(signal_text, (
         "消费者", "消费品", "零售", "门店", "电商", "c端", "2c", "consumer", "retail", "dtc", "餐饮", "口碑", "评价", "复购"))

@@ -109,6 +109,14 @@ def follow_leads(cfg, data, leads):
                 elif finding == "conflict":
                     task.update(source=alternate, query=f'"{key}" 更正 变更 {fulfillment}',
                                 next="列出两份材料各自的法人、期间、范围和版本，查更正或终验；未能调和时保留双方记录。")
+                elif (source["authenticity"] != "checked"
+                      or result["attribute"] in ("forecast", "estimate", "opinion")
+                      or (result["period_end"] or result["period_start"] or "") > cfg["as_of_date"]):
+                    # 保留研究员原判读供复查，但不据此结束对交易事实的核验。
+                    task.update(source=next_source, query=f'"{party}" "{key}" {fulfillment}',
+                                next=f"{result_id} 只作线索（真实性 {source['authenticity']}，属性 {result['attribute']}，"
+                                     f"期间 {result['period_start'] or '未知'} 至 {result['period_end'] or '未知'}）。"
+                                     f"按同一标识查{fulfillment}，核实原件真实性及基准日前已发生的交易范围。")
                 elif wanted and (observed != wanted or (finding == "commitment" and wanted != "contract")):
                     covered = f"原件覆盖{EVENTS[observed][0]}。" if observed and observed != wanted else ""
                     task.update(source=next_source, query=f'"{party}" "{key}" {fulfillment}',

@@ -63,11 +63,44 @@ def weighted(actions, weights):
     return {a: sum(row[s] * weights[s] for s in weights) for a, row in actions.items()}
 
 
+def probability_frontier(actions, states):
+    """两个互斥状态下，逐项求出该行动不劣于所有其他行动的概率闭区间。"""
+    first, other = states
+    if any(None in row.values() for row in actions.values()):
+        return {"state": first, "status": "unknown_payoff"}
+    intervals = {}
+    for action, row in actions.items():
+        low, high = Fraction(0), Fraction(1)
+        for rival in actions.values():
+            # 相对收益 = intercept + p * slope。与每个对手比较后取交集。
+            intercept = row[other] - rival[other]
+            slope = row[first] - rival[first] - intercept
+            if slope > 0:
+                low = max(low, -intercept / slope)
+            elif slope < 0:
+                high = min(high, -intercept / slope)
+            elif intercept < 0:
+                break
+            if low > high:
+                break
+        else:
+            intervals[action] = (low, high)
+    boundaries = sorted({p for interval in intervals.values() for p in interval})
+    ties = []
+    for p in boundaries:
+        names = [a for a, (lo, hi) in intervals.items() if lo <= p <= hi]
+        if len(names) > 1 and (0 < p < 1 or (p, p) in intervals.values()):
+            ties.append({"probability": float(p), "exact": str(p), "best": names})
+    return {"state": first, "other_state": other, "status": "calculated",
+            "optimal_intervals": {a: {"low": float(lo), "high": float(hi)} for a, (lo, hi) in intervals.items()},
+            "breakpoints": ties, "never_optimal": [a for a in actions if a not in intervals]}
+
+
 def evaluate(spec):
     mapping(spec, "输入")
     iso_date(spec.get("as_of"))
     if spec.get("role") not in ROLES:
-        fail("role 应为专项研究目的")
+        fail("role 应为专项研究目的编码：" + " / ".join(ROLES) + "（采购准入用 supplier）")
     for field in ("scope", "basis", "unit"):
         label(spec.get(field), field)
     priors = {s: number(p, s, True) for s, p in mapping(spec.get("states"), "states", 2).items()}
@@ -90,6 +123,18 @@ def evaluate(spec):
         scores = {a: row[state] for a, row in actions.items()}
         choices[state] = best(scores) if None not in scores.values() else None
     result = {"input": spec, "best_if_state_known": choices, "status": "conditional"}
+    if len(priors) == 2:
+        result["probability_frontier"] = probability_frontier(actions, priors)
+    if all(choices.values()):
+        # 压力测试包含给定的全部状态，不代替委托人的风险偏好。
+        peak = {s: max(row[s] for row in actions.values()) for s in priors}
+        floors = {a: min(row.values()) for a, row in actions.items()}
+        regret = {a: max(peak[s] - row[s] for s in priors) for a, row in actions.items()}
+        result["stress_test"] = {
+            "worst_payoff": {a: float(v) for a, v in floors.items()}, "maximin": best(floors),
+            "max_regret": {a: float(v) for a, v in regret.items()},
+            "minimax_regret": best({a: -v for a, v in regret.items()}),
+        }
     if None in priors.values() or any(choices[s] is None and priors[s] > 0 for s in priors):
         return result
     # 已知概率为零的情景不会带来风险暴露，允许其收益为空。
@@ -107,6 +152,7 @@ def evaluate(spec):
         return result
     after = Fraction(0)
     outcomes = {}
+    posterior = {}
     totals = {s: sum(row[s] for row in signals.values()) for s in weights}
     for outcome, row in signals.items():
         joint = {s: weights[s] * row[s] / totals[s] for s in weights}
@@ -114,9 +160,11 @@ def evaluate(spec):
         options = weighted(actions, joint)
         after += max(options.values())
         outcomes[outcome] = {"probability": float(chance), "best": best(options) if chance else []}
+        posterior[outcome] = ({s: float(joint.get(s, 0) / chance) for s in priors}
+                              if chance else None)
     value = after - baseline
     result.update(evidence_status="compared" if cost is not None else "unknown_cost",
-                  outcomes=outcomes, expected_payoff_after_signal=float(after),
+                  outcomes=outcomes, posterior_by_outcome=posterior, expected_payoff_after_signal=float(after),
                   evidence_gross_value=float(value),
                   evidence_net_value=None if cost is None else float(value - cost))
     return result

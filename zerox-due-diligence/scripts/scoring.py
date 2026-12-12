@@ -2,7 +2,7 @@
 import argparse
 import math
 
-from common import (CONTRACT, cli, emit, fail, finite, indices, read_project, research_gate,
+from common import (CONTRACT, cli, decision_evidence_errors, emit, fail, finite, indices, read_project, research_gate,
                     semantic_errors, structural_errors)
 
 
@@ -59,7 +59,7 @@ def calculate(rows, rules, threshold=0.8, conflict=False):
     partial = weighted / covered if covered > 0 else None
     missing_critical = set(rules["critical_dimensions"]) - known
     # 关键维度不能仅通过标为不适用消失；如确需变更须明确修改关键维度配置并说明。
-    eligible = coverage + 1e-12 >= threshold and not missing_critical and not conflict
+    eligible = covered > 0 and coverage + 1e-12 >= threshold and not missing_critical and not conflict
     return {"status": "complete" if eligible else "insufficient_evidence", "coverage": coverage,
             "partial_score": partial, "overall_score": partial if eligible else None,
             "missing_critical": sorted(missing_critical), "decision_changing_conflict": conflict,
@@ -105,6 +105,7 @@ def project_score(cfg, data):
     errors = structural_errors(data, cfg)
     if not errors:
         errors.extend(semantic_errors(cfg, data))
+        errors.extend(decision_evidence_errors(cfg, data))
         idx = indices(data)
         for row in rows:
             if row["score"] is None:
@@ -113,12 +114,16 @@ def project_score(cfg, data):
                 source = idx["source-register"][idx["evidence-ledger"][eid]["source_id"]]
                 if source["time_scope"] != "as_of":
                     errors.append(f"{row['score_id']}：事后资料 {eid} 不得直接支持时点评分")
+                if source["authenticity"] != "checked":
+                    errors.append(f"{row['score_id']}：评分证据 {eid} 的来源真实性未核实")
     if errors:
         fail("评分证据校验失败：" + "；".join(errors))
     conflicts = any(r["status"] == "open" and r["decision_changing"] for r in data["conflict-register"])
     result = calculate(rows, rules, cfg["scoring_threshold"], conflicts)
+    blockers = {r["gap_id"] for r in (cfg.get("completion_review") or {}).get("gap_assessments", [])
+                if r["disposition"] == "blocks_completion"}
     critical_gaps = [r["gap_id"] for r in data["gap-register"]
-                     if r["status"] == "open" and r["materiality"] == "critical"]
+                     if r["status"] == "open" and (r["materiality"] == "critical" or r["gap_id"] in blockers)]
     if critical_gaps:
         result.update(status="insufficient_evidence", overall_score=None,
                       reason="仍有阻断核心判断的关键缺口，暂不提供综合评分")

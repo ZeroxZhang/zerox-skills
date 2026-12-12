@@ -85,6 +85,66 @@ class ResearchWorkflowTests(unittest.TestCase):
         (project / "project-config.json").write_text(dumps(cfg or self.cfg), encoding="utf-8")
         return project
 
+    def test_hit_must_identify_each_latest_report(self):
+        self.populate_listed_coverage()
+        hits = self.data["search-log"][-1]["source_ids"]
+        removed = hits.pop()
+        sync_coverage(self.cfg, self.data)
+        self.assertEqual(self.cfg["research_gate"], "partial")
+        self.assertTrue(any(removed in e for e in research_errors(self.cfg, self.data)))
+        self.data["search-log"][0].update(status="found", source_ids=[removed])
+        sync_coverage(self.cfg, self.data)
+        self.assertEqual(self.cfg["research_gate"], "complete")
+
+    def test_later_events_cannot_be_covered_at_earlier_report_date(self):
+        self.cfg["events"] = [{"entity_id": "ENT-0002", "date": "2026-10-18", "description": "复产公告"}]
+        self.populate_listed_coverage()
+        for report in self.data["research-register"]:
+            report["event_dates"] = ["2026-10-18"]
+        for row in self.data["research-coverage"]:
+            row["event_coverage"] = "covered"
+        sync_coverage(self.cfg, self.data)
+        self.assertEqual(self.cfg["research_gate"], "partial")
+        self.assertTrue(any("发布之后" in e for e in semantic_errors(self.cfg, self.data)))
+
+    def test_narrative_alone_does_not_verify_an_actual_amount(self):
+        self.data["claim-register"][0].update(label="【数据】", numeric=True, scope="brand", attribute="actual")
+        self.data["evidence-ledger"][0].update(scope="brand", attribute="actual")
+        self.assertTrue(any("定量" in e for e in semantic_errors(self.cfg, self.data)))
+        self.assertTrue(any("KQ-01" in e for e in completion_errors(self.cfg, self.data)))
+
+    def test_review_rejects_unadopted_claim_and_unexplained_contradiction(self):
+        self.data["claim-register"].append({**self.data["claim-register"][0],
+                                            "claim_id": "C-0002", "materiality": "major"})
+        self.data["claim-evidence"].append({**self.data["claim-evidence"][0],
+                                            "claim_id": "C-0002", "link_id": "CE-0002"})
+        self.cfg["key_questions"][0]["claim_ids"] = ["C-0002"]
+        self.assertTrue(any("KQ-01" in e for e in completion_errors(self.cfg, self.data)))
+        self.data["evidence-ledger"].append({**self.data["evidence-ledger"][0], "evidence_id": "E-0002"})
+        self.data["claim-evidence"].append({**self.data["claim-evidence"][1], "link_id": "CE-0003",
+                                            "relation": "contradicts", "evidence_id": "E-0002"})
+        self.cfg["completion_review"]["key_claim_ids"].append("C-0002")
+        self.assertTrue(any("反驳" in e for e in completion_errors(self.cfg, self.data)))
+        self.data["claim-register"][1]["counterevidence"] = "异议针对上期，已查本期变更记录"
+        self.assertEqual(completion_errors(self.cfg, self.data), [])
+        self.data["claim-register"][1].update(verification="refuted", counterevidence="新登记推翻旧假设")
+        self.cfg["completion_review"]["key_claim_ids"].pop()
+        self.assertEqual(completion_errors(self.cfg, self.data), [])
+
+    def test_critical_basis_must_be_available_and_checked(self):
+        for changes in (dict(authenticity="uncertain"), dict(time_scope="retrospective")):
+            data = copy.deepcopy(self.data)
+            data["source-register"][0].update(**changes)
+            errors = completion_errors(self.cfg, data)
+            self.assertTrue(any("KQ-01" in e for e in errors))
+            self.assertTrue(any("控制链" in e for e in errors))
+
+    def test_prior_relationship_cannot_silently_continue(self):
+        self.data["entity-relations"][0]["state"] = "historical"
+        self.assertTrue(any("失效日" in e for e in semantic_errors(self.cfg, self.data)))
+        self.data["entity-relations"][0].update(effective_to="2026-10-15")
+        self.assertFalse(brand_resolution(self.cfg, self.data)["operating"])
+
     def test_person_holder_and_controller_support_company_research(self):
         self.assertEqual(brand_resolution(self.cfg, self.data)["holding"], ["ENT-0003"])
         self.assertEqual(brand_resolution(self.cfg, self.data)["operating"], ["ENT-0002"])
@@ -338,7 +398,7 @@ class ResearchWorkflowTests(unittest.TestCase):
         raw.update(changes)
         return record("research-register", raw)
 
-    def test_listed_coverage_requires_an_actual_hit_and_accepts_shared_discovery_logs(self):
+    def populate_listed_coverage(self):
         self.data["entity-map"][1] = entity(2, listing_status="listed", exchange="TEST", security_code="123")
         self.cfg["constraints"]["network"] = "online"
         sync_coverage(self.cfg, self.data)
@@ -376,6 +436,9 @@ class ResearchWorkflowTests(unittest.TestCase):
         for row in coverage:
             row["search_ids"].append("Q-0002")
         sync_coverage(self.cfg, self.data)
+
+    def test_listed_coverage_requires_an_actual_hit_and_accepts_shared_discovery_logs(self):
+        self.populate_listed_coverage()
         self.assertEqual(self.cfg["research_gate"], "complete")
         self.assertEqual(structural_errors(self.data, self.cfg), [])
         self.assertEqual(semantic_errors(self.cfg, self.data), [])

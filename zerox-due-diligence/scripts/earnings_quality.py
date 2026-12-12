@@ -112,6 +112,9 @@ def reinvestment(ocf, spec):
         return [amount(cash - high), amount(cash - low)]
 
     before_maintenance = None if None in (ocf, other, growth) else ocf - other - growth
+    # 总支出已包含维持和扩张投入，不能再加一次。无需先完成用途拆分。
+    after_gross = None if None in (ocf, gross) else ocf - gross
+    after_required = None if None in (after_gross, other) else after_gross - other
     coverage = "insufficient_data"
     if before_maintenance is not None and low is not None:
         if growth == 0:
@@ -126,7 +129,9 @@ def reinvestment(ocf, spec):
             "maintenance": {**maint, "low": amount(low), "high": amount(high)},
             "identified_growth": {**spec["identified_growth"], "value": amount(growth)},
             "other_required_cash": {**spec["other_required_cash"], "value": amount(other)},
-            "ocf_after_gross_capex": None if None in (ocf, gross) else amount(ocf - gross),
+            "ocf_after_gross_capex": amount(after_gross),
+            "cash_after_gross_capex_and_other_required": amount(after_required),
+            "cash_before_maintenance_after_required_and_identified_growth": amount(before_maintenance),
             "ocf_after_maintenance_range": after_maintenance(ocf),
             "unclassified_capex_range": after_maintenance(None if None in (gross, growth) else gross - growth),
             "cash_after_maintenance_required_and_identified_growth_range": after_maintenance(before_maintenance),

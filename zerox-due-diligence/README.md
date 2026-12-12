@@ -8,7 +8,7 @@
   <a href="https://github.com/ZeroxZhang/zerox-skills"><img src="https://img.shields.io/badge/GitHub-ZeroxZhang%2Fzerox--skills-181717?logo=github" alt="GitHub repository"></a>
   <a href="https://github.com/ZeroxZhang/zerox-skills/stargazers"><img src="https://img.shields.io/github/stars/ZeroxZhang/zerox-skills?style=flat" alt="GitHub stars"></a>
   <a href="./scripts/README.md"><img src="https://img.shields.io/badge/Python-3.10%2B-3776AB?logo=python&logoColor=white" alt="Python 3.10+"></a>
-  <a href="https://github.com/ZeroxZhang/zerox-skills/tree/zerox-due-diligence-v1.0.0/zerox-due-diligence"><img src="https://img.shields.io/badge/skill-v1.0.0-236839" alt="Skill v1.0.0"></a>
+  <a href="https://github.com/ZeroxZhang/zerox-skills/tree/zerox-due-diligence-v1.0.0/zerox-due-diligence"><img src="https://img.shields.io/badge/first_release-v1.0.0-236839" alt="First release v1.0.0"></a>
   <a href="./SKILL.md"><img src="https://img.shields.io/badge/Agent_Skill-Company_%26_Brand_Research-2563EB" alt="Company and brand research skill"></a>
 </p>
 
@@ -26,7 +26,11 @@
 
 ### 看一份报告怎么回答问题
 
-虚构品牌「枝间茶铺」由一家公司持有商标，另一家公司经营门店。如果你想了解开店究竟赚不赚钱，就得看承担租金、收款和退款的零售公司。在这个例子里，用门店及线上渠道推算，2025 年营收约为 1,640–2,220 万元。用员工人数和人均产出推算，约为 1,800–2,200 万元。两种方法重叠在 **1,800–2,200 万元**，区间中点是 2,000 万元，估算的置信度低。读者能看到假设，也能看到尚缺的利润和现金流资料。报告因此保留 `limited` 状态。全部主体、材料和数字均为教学设定。
+虚构品牌「枝间茶铺」由一家公司持有商标，另一家公司经营门店。想知道开店赚不赚钱，得先找到付租金、收款和处理退款的零售公司。以下材料和数字均为教学设定。
+
+**这家零售公司一年卖了多少？** 按门店和线上渠道推算，2025 年营收约为 1,640–2,220 万元。按员工人数和人均产出推算，约为 1,800–2,200 万元。两个区间重叠在 **1,800–2,200 万元**，中点为 2,000 万元，置信度低。缺少利润和现金流记录，开店赚不赚钱仍无法判断，报告保持 `limited`。
+
+**下一份材料先查什么？** 在[门店及线上渠道法](./examples/branch-tea/reports/report-audit.md#估算与三角验证)中，每次只改变一个假设。12 家店的单店年收入从 120 万元调到 160 万元，全年营收估算相差 **480 万元**。线上收入从 200 万元调到 300 万元，估算只差 **100 万元**。如果核查成本相近，先查各店流水和实际营业月份。
 
 下载或克隆仓库后，用浏览器打开 HTML 即可阅读，也可打印为 PDF。GitHub 文件页显示的是源码。[HTML 主报告](./examples/branch-tea/reports/report.html) · [研究底稿](./examples/branch-tea/reports/report-audit.md) · [可编辑内容](./examples/branch-tea/report-content.json) · [示例说明与原材料](./examples/README.md)
 
@@ -91,7 +95,7 @@ PY
 >
 > 使用 $zerox-due-diligence 只核算「品牌名」背后经营公司最近一个完整财年的收入。说明是哪家公司、收入按什么口径算，给出数字的依据。
 >
-> 使用 $zerox-due-diligence 评估「公司名」能否做主力供应商。重点看交付记录、预付款风险，以及什么情况下需要第二家供应商。
+> 使用 $zerox-due-diligence 评估「公司名」能否做主力供应商。核对交货、验收和回款记录。根据我提供的按时和延误两种情景收益，比较主供、分批采购和备用供应商。按时率不明时，告诉我达到什么水平才值得换方案。
 
 <a id="zh-tools"></a>
 
@@ -126,9 +130,15 @@ python3 scripts/search_plan.py \
 
 品牌目标加 `--target-type brand`。检索计划列出接下来该查什么。取得并阅读材料后再登记证据、编辑 `report-content.json`，构建报告与底稿。[完整命令](./scripts/README.md)
 
+**复核旧项目**　先另存底稿末尾的人工补记，或给新版报告换一个文件名。`--overwrite` 会重建 HTML 和底稿。内容版本 1.0–1.2 需先按 [1.3 模板](./templates/report-content.json)补齐年度收入等字段。旧版 1.3 报告若缺少底稿或研究输入校验值，也要在正式验收前重建。已标记完成的项目即使用 `--mode draft` 也会执行[完成态检查](./references/quality-gates.md)。
+
 <a id="zh-limits"></a>
 
 ### 证据能支持到哪一步
+
+底稿逐题列出声明、支持和反驳证据、未解冲突与待补材料。两种估算如果共用关键样本或假设，在 [估算输入](./templates/estimate-input.json) 的 `dependency_groups` 里填入相同标识，工具就会排除这两种方法之间的相互印证。独立方法结果分歧时，分别列出区间和原因，省略中点。
+
+**按时交付的概率不清楚，怎么选供应商？** 在[采购算例](./references/decision-tests.md#概率未知时也能找到改判条件)中，按时和延误两种情景覆盖全部结果，每个方案在两种情景下的收益都已给出。按时概率低于 3/7 时，备用供应商的期望收益最高。介于 3/7 和 2/3 时，分批采购更划算。高于 2/3 时，主供更划算。临界点上相邻方案并列。换一组收益，分界点也要重算。
 
 智能体先核实官网归属，再直接读相关页面。目标或经营公司上市、或受上市公司控制时，还需查截至基准日可得的最新官方披露、公司及行业研报，分别记录找到、取得全文和实际读到的材料。调查只使用公开或获准访问的资料。工具默认离线。显式联网的 SEC 工具可找美国申报索引，原文和附件仍须核读。订阅库、访谈和数据室需要相应权限。
 
@@ -160,7 +170,11 @@ A full engagement produces an **offline HTML report** with business diagrams, an
 
 ### Read a worked example
 
-In the fictional Branch Tea business, one company owns the trademark and another runs the stores. To understand the economics of opening a store, the report follows the retailer that collects payments, pays rent and handles refunds. Stores plus online sales imply 2025 revenue of RMB 16.4–22.2 million. A workforce estimate gives RMB 18–22 million. The ranges overlap at **RMB 18–22 million**, with a midpoint of RMB 20 million and low confidence. The underlying assumptions are available for inspection. Without profit and cash-flow records, the report remains `limited`. All entities, sources and figures in this example are fictional.
+At Branch Tea, one company owns the trademark and another runs the stores. To assess store profitability, start with the retailer that pays rent, collects payments and handles refunds. All entities, sources and figures in this example are fictional.
+
+**How much did the retailer sell?** Stores plus online sales imply 2025 revenue of RMB 16.4–22.2 million. Headcount and revenue per employee imply RMB 18–22 million. The ranges overlap at **RMB 18–22 million**, with a midpoint of RMB 20 million and low confidence. Profit and cash-flow records are missing, so store profitability remains unknown and the report stays `limited`.
+
+**Which records should you request first?** Change one assumption at a time in the [store and online sales model](./examples/branch-tea/reports/report-audit.md#估算与三角验证). Across 12 stores, moving annual sales per store from RMB 1.2 million to 1.6 million changes the estimate by **RMB 4.8 million**. Moving online revenue from RMB 2 million to 3 million changes it by **RMB 1 million**. If verification costs are similar, check store receipts and months of operation first.
 
 Download or clone the repository and open the HTML in a browser to read it or print to PDF. GitHub displays the source. [HTML report](./examples/branch-tea/reports/report.html) · [Workpaper](./examples/branch-tea/reports/report-audit.md) · [Editable report content](./examples/branch-tea/report-content.json) · [Example guide and source materials](./examples/README.md)
 
@@ -225,7 +239,7 @@ These requests illustrate the scope.
 >
 > Use $zerox-due-diligence to estimate just the last full fiscal year’s revenue for the company operating [brand]. Identify the legal entity and accounting scope, and show the basis for the figure.
 >
-> Use $zerox-due-diligence to assess [company] as our primary supplier. Check its delivery record, the risk of paying in advance, and what would warrant a second supplier.
+> Use $zerox-due-diligence to assess [company] as our primary supplier. Verify deliveries, acceptance and payments. Use the payoffs I provide for on-time and delayed delivery to compare the primary supplier, split orders and a backup. If the on-time rate is unknown, tell me when to switch options.
 
 <a id="en-tools"></a>
 
@@ -260,9 +274,15 @@ python3 scripts/search_plan.py \
 
 Add `--target-type brand` for a brand. The search plan lists work to do. Record evidence after reading the sources, then edit `report-content.json` and build the report and workpaper. [CLI guide](./scripts/README.md)
 
+**Reviewing an older project**　Save any notes appended to the workpaper or choose a new report filename. The `--overwrite` flag rebuilds both files. For content versions 1.0–1.2, use the [1.3 template](./templates/report-content.json) to add annual revenue and other required fields. Rebuild older 1.3 reports that lack a workpaper or research input checksum before final review. Projects marked complete receive [completion checks](./references/quality-gates.md) even with `--mode draft`.
+
 <a id="en-limits"></a>
 
 ### What the evidence can support
+
+For each question, the workpaper lists claims, supporting and opposing evidence, unresolved conflicts and missing records. If two estimates rely on the same key sample or assumption, give both methods the same identifier in `dependency_groups` in the [estimate input](./templates/estimate-input.json). The tool then excludes that pair from independent corroboration. When independent methods disagree, report each range and explain the difference without giving a midpoint.
+
+**What if the supplier’s on-time rate is unknown?** The [purchasing example](./references/decision-tests.md#概率未知时也能找到改判条件) provides payoffs for each option under two exhaustive outcomes, on-time and delayed delivery. Below an on-time probability of 3/7, the backup has the highest expected payoff. Between 3/7 and 2/3, split orders lead. Above 2/3, the primary supplier leads. Adjacent options tie at each threshold. Recalculate the thresholds when payoffs change.
 
 The agent verifies ownership of the official website before reading the relevant pages. For listed targets, listed operators or businesses under listed-company control, it seeks the latest available official filings, company research and industry reports as of the cutoff. Discovery, full-text access and actual reading are recorded separately. Research uses public or authorized sources. Tools default to offline use. The SEC discovery command can explicitly fetch US filing indexes. Original filings and exhibits still need review. Subscription databases, interviews and data rooms require appropriate access.
 

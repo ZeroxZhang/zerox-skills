@@ -71,6 +71,26 @@ class CounterpartyLeadTests(unittest.TestCase):
         with self.assertRaises(InputError):
             self.task(wanted_event="payment", observed_event="shipment")
 
+    def test_matched_event_still_requires_historical_and_verified_evidence(self):
+        lead = {"search_id": "Q-0003", "result_evidence_id": "E-0005", "finding": "execution",
+                "wanted_event": "payment", "observed_event": "payment"}
+        row, source = self.data["evidence-ledger"][4], self.data["source-register"][2]
+        for attr, auth, end in [("forecast", "checked", "2025-12-31"), ("estimate", "checked", "2025-12-31"),
+                                ("opinion", "checked", "2025-12-31"), ("actual", "pending", "2025-12-31"),
+                                ("actual", "uncertain", "2025-12-31"), ("actual", "checked", "2026-12-31")]:
+            with self.subTest(attr=attr, auth=auth, end=end):
+                row.update(attribute=attr, period_end=end)
+                source["authenticity"] = auth
+                task = self.task(**lead)
+                self.assertIn("到账核销", task["query"])
+                self.assertIn(self.lead["lookup_key"], task["query"])
+                self.assertEqual(task["result_evidence_id"], row["evidence_id"])
+        row.update(attribute="actual", period_end=self.cfg["as_of_date"])
+        self.assertIsNone(self.task(**lead)["query"])
+        source["revised_date"] = "2026-12-31"
+        with self.assertRaises(InputError):
+            self.task(**lead)
+
     def test_reprint_and_unsuccessful_search_do_not_establish_execution(self):
         log = self.data["search-log"][2]
         self.data["source-register"][2]["upstream_source_id"] = "S-0001"
