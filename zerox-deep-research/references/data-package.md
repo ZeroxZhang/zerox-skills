@@ -25,6 +25,8 @@
 
 表头起步可用 `../assets/data-records-template.csv` 和 `../assets/data-dictionary-template.csv`；按主题增减业务字段，公共字段不能删除。数据说明使用 `../assets/data-readme-template.md`。模板不等于已完成数据集，不能把只有表头的文件作为交付。
 
+指标寻源与完整性检查见 `data-acquisition.md`。JSON、CSV 和规则 XLSX 可按 `series-extraction.md` 从已存原件批量提取，把映射保存在 `analysis/`。自动提取同样需要登记数据集、字典和限制。
+
 CSV 是默认可验收格式。可附 Excel 阅读版或 Parquet 大数据文件，须在数据 README 说明由哪些规范 CSV/原件生成，不能把这些附件当作自动检查已覆盖的数据。规模不适合 CSV 时先改任务契约和验收方法，报告未覆盖项。
 
 ## 数据集目录

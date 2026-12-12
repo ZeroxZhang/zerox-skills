@@ -2,17 +2,18 @@
 # -*- coding: utf-8 -*-
 """把一个来源采集进研究包：存原始文件、算哈希、抽正文、写快照、吐一行 JSON 摘要。
 
-只用 Python 标准库即可运行；装了 trafilatura / pypdf / beautifulsoup4 时自动增强。
+只用 Python 标准库即可运行；装了 trafilatura / pypdf / beautifulsoup4 / openpyxl 时自动增强。
 不做任何绕过：401/402/403/429、付费墙、验证码、超过体积阈值一律报错退出，由 agent 按降级规则改用其他方式。
 """
 
 from __future__ import annotations
 
 import argparse
+import csv
 import hashlib
+import io
 import json
 import mimetypes
-import os
 import re
 import shutil
 import subprocess
@@ -20,11 +21,14 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 from datetime import datetime, timezone
 from html.parser import HTMLParser
 from pathlib import Path
+from xml.etree import ElementTree
 
 DEFAULT_MAX_BYTES = 50 * 1024 * 1024  # 50MB
+XLSX_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
 USER_AGENT = "Mozilla/5.0 (compatible; zerox-deep-research/1.0; +research-archival)"
 SNAPSHOT_FIELDS = [
     "id", "title", "url", "final_url", "author_org", "published", "accessed",
@@ -71,6 +75,9 @@ def parse_args(argv=None):
     p.add_argument("--capture-method", default="script",
                    choices=["script", "browser", "fetch-tool", "snippet", "metadata-only"])
     p.add_argument("--max-bytes", type=int, default=DEFAULT_MAX_BYTES)
+    p.add_argument("--expect", choices=["json", "csv", "xlsx"],
+                   help="落盘前核对响应格式，业务状态、字段和分页仍须另验")
+    p.add_argument("--encoding", help="文本编码，例 gb18030，优先于响应头")
     p.add_argument("--max-extract-chars", type=int, default=400_000,
                    help="正文提取上限，超出截断并把完整度降为 partial")
     return p.parse_args(argv)
@@ -87,6 +94,13 @@ def validate(args):
         fail(3, "bad_id", detail="来源 ID 必须形如 M001 / A012")
     if not re.fullmatch(r"[a-z0-9][a-z0-9-]{0,39}", args.slug):
         fail(3, "bad_slug", detail="slug 需小写字母数字连字符，≤40 字符")
+    if args.encoding:
+        if args.expect == "xlsx":
+            fail(3, "bad_encoding", detail="XLSX 不接受文本编码参数")
+        try:
+            b"".decode(args.encoding)
+        except (ValueError, LookupError):
+            fail(3, "bad_encoding", detail=args.encoding)
     if args.source.startswith(("http://", "https://")):
         return "url"
     path = Path(args.source).expanduser()
@@ -142,6 +156,87 @@ def sniff_blockers(text: str):
         if m in low:
             return "captcha", m
     return None, None
+
+
+# ---------------------------------------------------------------- 数据响应
+
+def source_suffix(source, mime, expect):
+    # 指标代码可能以 .CD 等结尾，优先采信明确指定的格式或数据响应类型。
+    if expect:
+        return "." + expect
+    if mime == "application/json" or mime.endswith("+json"):
+        return ".json"
+    if mime in ("text/csv", "application/csv"):
+        return ".csv"
+    if mime == XLSX_MIME:
+        return ".xlsx"
+    ext = Path(urllib.parse.urlparse(source).path).suffix
+    return ext if ext and len(ext) <= 8 else mimetypes.guess_extension(mime) or ".bin"
+
+
+def decode_text(data, ctype, encoding):
+    declared = re.search(r";\s*charset\s*=\s*([^;\s]+)", ctype, re.I)
+    charset = encoding or (declared[1].strip("\"'") if declared else "utf-8")
+    text = data.decode(charset).removeprefix("\ufeff")
+    if "\ufffd" in text or "\x00" in text:
+        raise ValueError("有替换字符或空字节，请核对原件与 --encoding")
+    return text, "decode:" + charset
+
+
+def check_table(text, expect):
+    if not text.strip() or text.lstrip().startswith("<"):
+        raise ValueError("响应为空或返回了标记页面")
+    if expect == "json":
+        def invalid_number(value):
+            raise ValueError("无效 JSON 数值 " + value)
+        obj = json.loads(text, parse_constant=invalid_number)
+        if not isinstance(obj, (list, dict)) or not obj:
+            raise ValueError("需非空 JSON 数组或对象")
+    else:
+        rows = (r for r in csv.reader(io.StringIO(text, newline=""), strict=True)
+                if any(v.strip() for v in r))
+        width = len(next(rows, []))
+        if width < 2 or len(next(rows, [])) != width or any(len(r) != width for r in rows):
+            raise ValueError("需至少两列的逗号表头和同宽数据行")
+
+
+def workbook_preview(data, limit):
+    """先核实 XLSX 包结构。预览只列带位置的常量单元格，不计算公式。"""
+    with zipfile.ZipFile(io.BytesIO(data)) as archive:
+        sheet = next((p for p in archive.namelist() if re.fullmatch(r"xl/worksheets/[^/]+\.xml", p)), None)
+        if not sheet:
+            raise ValueError("找不到 XLSX 工作表")
+        for name, root in (("[Content_Types].xml", "Types"), ("xl/workbook.xml", "workbook"), (sheet, "worksheet")):
+            with archive.open(name) as stream:
+                # 只读取部件头，避免为核验文件类型解压整张数据表。
+                head = io.BytesIO(stream.read(16384))
+                tag = next(ElementTree.iterparse(head, events=["start"]))[1].tag
+                if tag.split("}")[-1] != root:
+                    raise ValueError("XLSX 部件无效 " + name)
+        if sum(info.file_size for info in archive.infolist()) > 256 * 1024 * 1024:
+            return "", "none", "工作簿解压后超过 256 MiB，未读取单元格"
+    try:
+        from openpyxl import load_workbook
+    except ImportError:
+        return "", "none", "未安装 openpyxl，保留 XLSX 原件"
+    book = load_workbook(io.BytesIO(data), read_only=True, data_only=False, keep_links=False)
+    try:
+        lines, size = [], 0
+        for sheet in book.worksheets[:8]:
+            for row in sheet.iter_rows(max_row=100, max_col=50):
+                for cell in row:
+                    if cell.value is None or cell.data_type == "f":
+                        continue
+                    line = f"{sheet.title}!{cell.coordinate}\t{cell.value}"
+                    lines.append(line)
+                    size += len(line) + 1
+                if size >= limit:
+                    break
+            if size >= limit:
+                break
+        return "\n".join(lines), "openpyxl", "仅预览前 8 张表各前 100 行、50 列，略过公式，显示存储值"
+    finally:
+        book.close()
 
 
 # ---------------------------------------------------------------- 正文提取
@@ -216,11 +311,10 @@ class _TextExtractor(HTMLParser):
         return raw.strip()
 
 
-def extract_html(data: bytes) -> tuple[str, str]:
+def extract_html(html: str) -> tuple[str, str]:
     """返回 (正文, 提取器名)。优先第三方，退回标准库。"""
     try:
         import trafilatura  # type: ignore
-        html = data.decode("utf-8", errors="replace")
         out = trafilatura.extract(html, include_comments=False, include_tables=True,
                                   output_format="markdown")
         if out and len(out.strip()) > 200:
@@ -229,7 +323,6 @@ def extract_html(data: bytes) -> tuple[str, str]:
         pass
     try:
         from bs4 import BeautifulSoup  # type: ignore
-        html = data.decode("utf-8", errors="replace")
         soup = BeautifulSoup(html, "html.parser")
         for t in soup(["script", "style", "noscript"]):
             t.decompose()
@@ -240,7 +333,7 @@ def extract_html(data: bytes) -> tuple[str, str]:
     except Exception:
         pass
     parser = _TextExtractor()
-    parser.feed(data.decode("utf-8", errors="replace"))
+    parser.feed(html)
     return parser.text(), "html.parser"
 
 
@@ -270,28 +363,28 @@ def extract_pdf(data: bytes, stem: Path) -> tuple[str, str]:
     return "", "none"
 
 
-def extract_text(data: bytes, ctype: str, raw_path: Path):
+def extract_text(data: bytes, ctype: str, raw_path: Path, *, encoding=None, expect=None, limit=400_000):
     """按内容类型抽正文。返回 (正文, 提取器, 自动判定的 access_note 或 None)。"""
     mime = ctype.split(";")[0].strip().lower()
+    if expect and (not data or mime in ("text/html", "application/xhtml+xml")):
+        raise ValueError("响应为空或返回了 HTML 页面")
+    if expect == "xlsx" or raw_path.suffix.lower() == ".xlsx":
+        return workbook_preview(data, limit)
+    if expect:
+        text, how = decode_text(data, ctype, encoding)
+        check_table(text, expect)
+        return text, how, None
     if mime in ("text/html", "application/xhtml+xml") or data[:200].lstrip().lower().startswith(
             (b"<!doctype html", b"<html", b"<head", b"<body")):
-        kind, note = sniff_blockers(data.decode("utf-8", errors="replace")[:20000])
+        html, _ = decode_text(data, ctype, encoding)
+        kind, note = sniff_blockers(html[:20000])
         if kind:
             return "", "none", "{}: {}".format(kind, note)
-        text, how = extract_html(data)
+        text, how = extract_html(html)
         return text, how, None
-    if mime == "application/pdf" or raw_path.suffix.lower() == ".pdf":
-        text, how = extract_pdf(data, raw_path)
+    if encoding or mime.startswith("text/") or mime == "application/xml" or raw_path.suffix.lower() in (".csv", ".json"):
+        text, how = decode_text(data, ctype, encoding)
         return text, how, None
-    if mime.startswith("text/") or mime in ("application/json", "application/xml",
-                                           "text/csv", "application/csv"):
-        try:
-            charset = "utf-8"
-            if "charset=" in ctype.lower():
-                charset = ctype.lower().split("charset=")[-1].split(";")[0].strip() or "utf-8"
-            return data.decode(charset, errors="replace"), "decode:{}".format(charset), None
-        except Exception:
-            return data.decode("utf-8", errors="replace"), "decode:utf-8", None
     # 二进制：不硬转文字
     return "", "none", "binary:{}".format(mime)
 
@@ -355,29 +448,37 @@ def main(argv=None):
                 fail(2, "access_blocked", block_kind=block_kind, marker=marker,
                      access_note="{}: {}".format(block_kind, marker))
 
-    ext = Path(urllib.parse.urlparse(final_url or args.source).path).suffix
-    if not ext or len(ext) > 8:
-        guessed = mimetypes.guess_extension(ctype.split(";")[0].strip().lower())
-        ext = guessed or ".bin"
+    mime = ctype.split(";")[0].strip().lower()
+    ext = source_suffix(final_url or args.source, mime, args.expect)
     raw_name = "{}-{}{}".format(args.id, args.slug, ext)
     raw_path = files_dir / raw_name
+    # 明确声明的数据格式必须在写原件前通过检查。普通存档解码失败仍保留原始字节。
+    is_pdf = not args.expect and (mime == "application/pdf" or ext.lower() == ".pdf")
+    if not is_pdf:
+        try:
+            body, extractor, auto_note = extract_text(
+                data, ctype, raw_path, encoding=args.encoding, expect=args.expect, limit=args.max_extract_chars)
+        except Exception as exc:
+            if args.expect or args.encoding:
+                fail(4, "invalid_payload", expected=args.expect, detail=str(exc))
+            body, extractor, auto_note = "", "none", "正文提取失败：" + str(exc)
     with raw_path.open("xb") as out:
         out.write(data)
     digest = hashlib.sha256(data).hexdigest()
 
-    body, extractor, auto_note = extract_text(data, ctype, raw_path)
-    if args.completeness:
-        completeness = args.completeness
-    elif not body.strip():
+    if is_pdf:
+        body, extractor = extract_pdf(data, raw_path)
+        auto_note = None
+    completeness = args.completeness or "full"
+    if not body.strip() or extractor == "none":
         completeness = "metadata-only"
-    elif len(body) > args.max_extract_chars:
+    elif extractor == "openpyxl" and completeness == "full":
         completeness = "partial"
+    if len(body) > args.max_extract_chars:
+        if completeness == "full":
+            completeness = "partial"
         body = body[:args.max_extract_chars] + "\n\n[... 截断：正文超过 {} 字符 ...]".format(
             args.max_extract_chars)
-    elif extractor == "none":
-        completeness = "metadata-only"
-    else:
-        completeness = "full"
 
     accessed = datetime.now(timezone.utc).astimezone().isoformat(timespec="seconds")
     meta = {

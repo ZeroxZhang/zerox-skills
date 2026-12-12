@@ -54,6 +54,7 @@
 
 ## 数据交接
 
+- 做行业研究或取数时沿用主线的交易边界、分母和预期对象 × 期间。回传原始生产者与实际覆盖，区分空值、缺行和不可比项。使用批量提取工具时映射写入 `analysis/<本线代号>-<主题>.json`。
 - 按主线程 brief 定义的行粒度与字段提取；读 `references/data-package.md`，使用 `assets/data-records-template.csv`，定性任务按规范删除不适用的数值专用列并增加领域字段。
 - CSV 只写 `data/extracted/<本线代号>-<主题>.csv`，记录 ID 使用本线前缀，不覆盖其他线。
 - 本线 `work/tasks/<代号>-data.json` 写 `{ "datasets": [数据集登记对象], "dictionary": [字段字典行对象] }`，字段分别遵循 datasets-template.json 与 data-dictionary-template.csv。该文件是交接草稿，全局真源由主线程合并后维护。

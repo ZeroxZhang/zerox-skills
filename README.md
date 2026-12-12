@@ -17,7 +17,7 @@
 
 | 技能 | 适合做什么 | 分组 |
 |---|---|---|
-| [`zerox-deep-research`](zerox-deep-research/) | 系统研究复杂开放问题；交付决策报告、可复用数据、原始材料与过程记录，关键结论可追溯到来源 | 报告能力 |
+| [`zerox-deep-research`](zerox-deep-research/) | 研究复杂问题，测算市场规模，分析增长、竞争格局和产业链利润分配。交付可追溯的报告、可复用数据和原始证据 | 报告能力 |
 | [`zerox-due-diligence`](zerox-due-diligence/) | 从公司或品牌名查到经营主体、披露和交易原件，核实收入、现金流、竞争与履约。缺少营收披露时，比较独立估算、说明分歧和缺口。给出投资、采购或授信的改判条件，交付离线 HTML 报告与逐题核验底稿 | 独立技能 |
 | [`zerox-storyline`](zerox-storyline/) | 将文档、访谈、数据和旧 PPT 重构为 SCQA 主线、完整内容稿、PPT 故事板与逐页内容，保留信息卡片与覆盖审计 | 报告能力 |
 | [`zerox-thinkcell-charts`](zerox-thinkcell-charts/) | 表格/JSON 到可编辑 PPTX、PNG 和离线可改字 HTML；55 种单图、dashboard/facet 拼版、72 个示例、8 套主题，含经营对账页配方 | 报告能力 |
@@ -55,7 +55,7 @@ cd zerox-skills
 ### 使用示例
 
 ```text
-用 zerox-deep-research 调研国内出海 SaaS 的获客成本结构，把原始资料都存下来。
+用 zerox-deep-research 判断中国新能源汽车产量增长能否说明国内需求增长。对照近三年的产量、出口和终端销量，保留原表并标出缺口。
 用 zerox-deep-research 比较向量数据库，为一个 10 人团队的 RAG 项目提出选型建议。
 用 zerox-due-diligence 评估这家供应商。核对交付记录和预付款风险，说明什么条件下该分批采购或改用备用供应商。给我离线 HTML 报告和逐题核验底稿。
 用 zerox-storyline 把这堆材料整理成给董事会的上海市场进入方案，做成 15 页汇报内容。
@@ -63,9 +63,17 @@ cd zerox-skills
 用 zerox-onepager 把这份产品说明做成单页海报。
 ```
 
+### 行业研究与数据获取
+
+用 `zerox-deep-research` 研究一个市场时，先界定产品、地区、交易环节和统计期间。以汽车为例，即使国内终端销量持平，车企也可能增产，多出的车辆可能出口或留在经销商库存中。判断国内需求还要核对终端销量，并说明哪些数据会改变结论。详见[行业研究方法](zerox-deep-research/references/industry-research.md)。
+
+- **找原表**　按[数据获取指南](zerox-deep-research/references/data-acquisition.md)追到统计机构、企业披露或公开 API，核对指标定义、发布批次和实际覆盖范围。
+- **提取和复核**　`capture_source.py` 保存原件。`extract_series.py` 按字段映射预览数据，`--write` 新建提取表，`--verify` 从原件重算并逐条核对。按预期对象和期间区分零值、空值与缺行。
+- **运行示例**　[世界银行制造业数据与宽表提取示例](zerox-deep-research/references/series-extraction.md)包含命令和映射。JSON、CSV 只需 Python 标准库，提取结构规整的 XLSX 表格还需 `openpyxl`。公式和复杂表头需回到原表核对。
+
 ### 研究包
 
-`zerox-deep-research` 交付完整目录：
+`zerox-deep-research` 的标准和深度研究使用以下目录。单一事实查询默认只给简答与来源。
 
 ```text
 research/<日期>-<主题>/
@@ -75,7 +83,7 @@ research/<日期>-<主题>/
 ├── sources.md       来源索引
 ├── data/            字段字典、extracted/ 与 curated/ 数据
 ├── notes/           证据摘录、冲突与解释
-├── analysis/        转换、计算、编码方法与复跑说明
+├── analysis/        提取映射、转换、计算、编码方法与复跑说明
 ├── work/            brief.md、plan.md、tasks/、search-logs/
 ├── qa/              人工核验与机器检查记录
 ├── raw/             sources/、files/、user-provided/；采集后只读
@@ -142,7 +150,7 @@ The reporting suite is being developed around **research and evidence → analys
 
 | Skill | What it does | Group |
 |---|---|---|
-| [`zerox-deep-research`](zerox-deep-research/) | Investigates complex, open-ended questions; delivers a decision report, reusable data, original materials and process records, with conclusions traceable to sources | Reporting capability |
+| [`zerox-deep-research`](zerox-deep-research/) | Investigates complex questions, estimates market size and analyzes growth, competition and profits across the value chain. Delivers a traceable report, reusable data and original evidence | Reporting capability |
 | [`zerox-due-diligence`](zerox-due-diligence/) | Traces a company or brand to its operator, filings and transaction records. Checks revenue, cash flow, competition and delivery. Where revenue is undisclosed, compares independent estimates and explains disagreements and gaps. Identifies when to change an investment, purchasing or credit decision. Delivers offline HTML and a workpaper organized by question | Independent skill |
 | [`zerox-storyline`](zerox-storyline/) | Reconstructs documents, interviews, data and old slides into an SCQA narrative, manuscript, storyboard and slide-by-slide content, with information cards and coverage audits | Reporting capability |
 | [`zerox-thinkcell-charts`](zerox-thinkcell-charts/) | Turns tables/JSON into editable PPTX, PNG and offline text-editable HTML; 55 single-chart types, dashboard/facet layouts, 72 examples, 8 themes and operating-reconciliation recipes | Reporting capability |
@@ -180,7 +188,7 @@ Each skill occupies a direct child directory. `SKILL.md` is its entry point; `re
 ### Example requests
 
 ```text
-Use zerox-deep-research to investigate customer acquisition costs for Chinese SaaS businesses expanding abroad, and retain the original sources.
+Use zerox-deep-research to assess whether rising new energy vehicle production in China reflects stronger domestic demand. Compare three years of production, exports and retail sales. Keep the source tables and flag gaps.
 Use zerox-deep-research to compare vector databases and recommend an option for a 10-person team's RAG project.
 Use zerox-due-diligence to assess this supplier. Check delivery records and prepayment risk, and explain when to split orders or switch to a backup. Give me an offline HTML report and a workpaper organized by question.
 Use zerox-storyline to turn these materials into a 15-slide Shanghai market-entry proposal for the board.
@@ -188,9 +196,17 @@ Use zerox-paper-to-course to make an interactive tutorial from this paper.
 Use zerox-onepager to turn this product description into a one-page poster.
 ```
 
+### Industry research and data collection
+
+When studying a market, `zerox-deep-research` first defines the product, geography, transaction stage and reporting period. For example, vehicle production can rise while domestic retail sales stay flat if manufacturers export the additional vehicles or dealers hold them in inventory. To assess domestic demand, check retail sales and identify what evidence would change the conclusion. See the [industry research guide](zerox-deep-research/references/industry-research.md).
+
+- **Find the source tables.** Follow the [data collection guide](zerox-deep-research/references/data-acquisition.md) to trace figures to statistical agencies, company filings or public APIs. Check definitions, release versions and actual coverage.
+- **Extract and verify.** `capture_source.py` archives the originals. `extract_series.py` previews data using a field mapping. Use `--write` to create a new table and `--verify` to rerun extraction and compare each record. The tool distinguishes zeros, missing values and absent rows across the entities and periods you specify.
+- **Try an example.** The [World Bank manufacturing data and wide-table examples](zerox-deep-research/references/series-extraction.md) include commands and mappings. JSON and CSV use the Python standard library. Regular XLSX tables also require `openpyxl`. Check formulas and complex headers against the original workbook.
+
 ### Research packages
 
-`zerox-deep-research` delivers a complete directory:
+Standard and in-depth projects use the directory below. Single-fact queries default to a short answer with sources.
 
 ```text
 research/<date>-<topic>/
@@ -200,7 +216,7 @@ research/<date>-<topic>/
 ├── sources.md       Source index
 ├── data/            Field dictionaries, extracted/ and curated/ data
 ├── notes/           Evidence excerpts, conflicts and interpretation
-├── analysis/        Transformations, calculations, coding methods and rerun notes
+├── analysis/        Extraction mappings, transformations, calculations, coding methods and rerun notes
 ├── work/            brief.md, plan.md, tasks/, search-logs/
 ├── qa/              Human review and automated check records
 ├── raw/             sources/, files/, user-provided/; read-only after collection

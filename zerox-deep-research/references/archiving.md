@@ -156,7 +156,9 @@
 
 ## 11. 工具
 
-- `scripts/capture_source.py`：输入 URL 或本地路径 + 来源 ID + slug，下载原始文件、算哈希、抽正文、生成快照、输出一行 JSON 摘要。只用标准库即可运行，装了 `trafilatura` / `pypdf` / `beautifulsoup4` 时自动增强。遇到 401/403、付费墙、验证码或超过体积阈值时报错退出，**不做任何绕过**。
+- `scripts/capture_source.py`：输入 URL 或本地路径 + 来源 ID + slug，下载原始文件、算哈希、抽正文、生成快照、输出一行 JSON 摘要。只用标准库即可运行，装了 `trafilatura` / `pypdf` / `beautifulsoup4` / `openpyxl` 时自动增强。遇到 401/403、付费墙、验证码或超过体积阈值时报错退出，**不做任何绕过**。
+- 目标格式已知时加 `--expect json`、`--expect csv` 或 `--expect xlsx`。校验非空对象或数组、带表头的规则逗号表或工作簿容器，错误页面和格式不符的响应不写入原件。复杂 CSV（如有多行题注）先普通存档再指定表头行。确认文本编码后可传 `--encoding gb18030`。未指定格式或编码时，解码失败的原件仍保留为 metadata-only。
+- XLSX 有 openpyxl 时仅预览前 8 张表各前 100 行、50 列的常量和位置，有预览时最高为 partial。无依赖或解压体积超过 256 MiB 时只存原件与元数据。快照完整度不代表取数覆盖。响应业务状态、分页、字段与缺期另按 `data-acquisition.md`、`series-extraction.md` 核对。
 - `scripts/check_package.py`：交付前检查证据链完整性、摘录可追溯、元数据与哈希、孤立文件，并显式报告检查覆盖；v2 只有自动与人工核验通过才生成统计和清单，流程见 `package-lifecycle.md`。
 - 没有脚本或无法执行代码时，整个流程也必须能手动完成——手动按本文的字段清单逐项填。
 
